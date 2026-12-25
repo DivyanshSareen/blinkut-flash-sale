@@ -13,6 +13,25 @@ import {
 
 after(() => db?.end());
 
+// With EXPECT_INSTANCES=2 and `docker compose up --scale checkout=2`, X1-X3 also prove
+// both checkout replicas answered: those are the races where two processes matter most.
+const EXPECT_INSTANCES = Number(process.env.EXPECT_INSTANCES ?? 0);
+function assertReplicas(name: string, results: Array<{ headers: Headers | null }>) {
+  if (EXPECT_INSTANCES < 2) return;
+  const seen = new Set(results.map((r) => r.headers?.get('x-instance')).filter(Boolean));
+  assert.ok(seen.size >= EXPECT_INSTANCES, `${name}: answers came from ${seen.size} replica(s), expected ${EXPECT_INSTANCES}`);
+}
+
+async function reservationStatus(id: string): Promise<string> {
+  const { rows } = await db!.query('SELECT status FROM inventory.reservations WHERE id = $1', [id]);
+  return rows[0]?.status;
+}
+
+async function orderRow(id: string): Promise<any> {
+  const { rows } = await db!.query('SELECT * FROM checkout.orders WHERE id = $1', [id]);
+  return rows[0];
+}
+
 async function ordersFor(reservationId: string): Promise<any[]> {
   const { rows } = await db!.query('SELECT id, status FROM checkout.orders WHERE reservation_id = $1', [reservationId]);
   return rows;
@@ -32,6 +51,7 @@ test('X1 the same checkout sent 20 times at once: one order, one payment request
 
   const run = await storm(Array.from({ length: 20 }, () => () => checkout(user.token, r.body.reservation_id, key)));
   printSummary('X1', run);
+  assertReplicas('X1', run.results);
   const bad = run.results.filter((x) => x.status !== 201 && x.status !== 409);
   assert.equal(bad.length, 0, `only 201 or 409 expected: ${JSON.stringify(countStatuses(run.results))}`);
   const created = run.results.filter((x) => x.status === 201);
@@ -57,6 +77,7 @@ test('X2 twenty different keys for one reservation: one order, and every key get
 
   const run = await storm(keys.map((k) => () => checkout(user.token, r.body.reservation_id, k)));
   printSummary('X2', run);
+  assertReplicas('X2', run.results);
   const bad = run.results.filter((x) => x.status !== 201 && x.status !== 409);
   assert.equal(bad.length, 0, `only 201 or 409 expected: ${JSON.stringify(countStatuses(run.results))}`);
   const ids = new Set(run.results.filter((x) => x.status === 201).map((x) => x.body.id));
@@ -82,6 +103,7 @@ test('X3 the same success webhook sent 10 times at once: one confirm, all 200', 
   const raw = JSON.stringify(paymentEvent(order.id));
   const run = await storm(Array.from({ length: 10 }, () => () => sendWebhook(undefined, { raw })));
   printSummary('X3', run);
+  assertReplicas('X3', run.results);
   assert.deepEqual(countStatuses(run.results), { 200: 10 });
   await waitForOrderStatus(user.token, order.id, 'CONFIRMED');
 
@@ -213,4 +235,140 @@ test('X7 recovery loop: no webhook for 120 s cancels the order and returns the s
   assert.equal(ev.length, 1);
   assert.equal(ev[0].data.reason, 'payment_timeout');
   assert.deepEqual(ledgerProblems((await ledger(store, product))!), []);
+});
+
+test('X9 recovery loop: an order stuck at PAID (confirm never ran) becomes CONFIRMED', { skip: NEEDS_DB }, async () => {
+  const { store, product, user, reservationId, order } = await newOrder('x9');
+  // The webhook committed PAID and the process died before calling inventory.
+  await db!.query(`UPDATE checkout.orders SET status = 'PAID', updated_at = now() - interval '5 seconds' WHERE id = $1`, [order.id]);
+
+  await waitForOrderStatus(user.token, order.id, 'CONFIRMED', 8000);
+  assert.equal(await reservationStatus(reservationId), 'CONFIRMED');
+  assert.equal(await outboxCount('order.confirmed', order.id), 1);
+  const l = (await ledger(store, product))!;
+  assert.deepEqual({ available: l.available, reserved: l.reserved, sold: l.sold }, { available: 0, reserved: 0, sold: 1 });
+  assert.deepEqual(ledgerProblems(l), []);
+});
+
+test('X10 recovery loop: an order stuck at PAID whose hold expired meanwhile is refunded', { skip: NEEDS_DB }, async () => {
+  const { store, product, user, reservationId, order } = await newOrder('x10');
+  await db!.query(`UPDATE inventory.reservations SET expires_at = now() - interval '1 second' WHERE id = $1`, [reservationId]);
+  await waitFor('the sweeper expires the hold', async () => (await reservationStatus(reservationId)) === 'EXPIRED');
+  await db!.query(`UPDATE checkout.orders SET status = 'PAID', updated_at = now() - interval '5 seconds' WHERE id = $1`, [order.id]);
+
+  await waitForOrderStatus(user.token, order.id, 'REFUNDED', 8000);
+  const row = await orderRow(order.id);
+  assert.equal(row.cancel_reason, 'hold_expired');
+  assert.ok(row.released_at, 'nothing left to release, so it is marked released');
+  assert.equal(await outboxCount('payment.refund_requested', order.id), 1);
+  assert.equal(await outboxCount('order.cancelled', order.id), 1);
+  assert.equal(await outboxCount('order.confirmed', order.id), 0);
+  const l = (await ledger(store, product))!;
+  assert.deepEqual({ available: l.available, reserved: l.reserved, sold: l.sold }, { available: 1, reserved: 0, sold: 0 });
+});
+
+test('X11 eval setup while an order awaits payment, then the payment succeeds: refunded, stock untouched', { skip: NEEDS_DB }, async () => {
+  const { store, product, user, reservationId, order } = await newOrder('x11');
+  await evalSetup(store, product, 5, 1); // the judges re-seed between runs
+  assert.equal(await reservationStatus(reservationId), 'RELEASED');
+
+  assert.equal((await sendWebhook(paymentEvent(order.id))).status, 200);
+  await waitForOrderStatus(user.token, order.id, 'REFUNDED');
+  assert.equal(await outboxCount('payment.refund_requested', order.id), 1);
+  assert.equal(await reservationStatus(reservationId), 'RELEASED', 'never confirmed');
+  const l = (await ledger(store, product))!;
+  assert.deepEqual({ available: l.available, reserved: l.reserved, sold: l.sold, seeded: l.seeded },
+    { available: 5, reserved: 0, sold: 0, seeded: 5 });
+  assert.deepEqual(ledgerProblems(l), []);
+});
+
+test('X12 eval setup while an order awaits payment, then no webhook: cancelled, stock not returned twice', { skip: NEEDS_DB }, async () => {
+  const { store, product, user, reservationId, order } = await newOrder('x12');
+  await evalSetup(store, product, 5, 1);
+  await db!.query(`UPDATE checkout.orders SET created_at = now() - interval '121 seconds' WHERE id = $1`, [order.id]);
+
+  await waitForOrderStatus(user.token, order.id, 'CANCELLED', 8000);
+  await waitFor('the recovery loop records the release', async () => Boolean((await orderRow(order.id)).released_at), 6000);
+  assert.equal((await orderRow(order.id)).cancel_reason, 'payment_timeout');
+  assert.equal(await reservationStatus(reservationId), 'RELEASED');
+  const l = (await ledger(store, product))!;
+  assert.deepEqual({ available: l.available, reserved: l.reserved, sold: l.sold }, { available: 5, reserved: 0, sold: 0 },
+    'available stays 5: eval setup already took the hold back');
+  assert.deepEqual(ledgerProblems(l), []);
+});
+
+test('X13 a failure webhook after payment never undoes it (after PAID or after CONFIRMED)', { skip: NEEDS_DB }, async () => {
+  // After CONFIRMED.
+  const a = await newOrder('x13a');
+  assert.equal((await sendWebhook(paymentEvent(a.order.id))).status, 200);
+  await waitForOrderStatus(a.user.token, a.order.id, 'CONFIRMED');
+  assert.equal((await sendWebhook(paymentEvent(a.order.id, 'payment.failed'))).status, 200);
+  await sleep(300);
+  assert.equal((await getOrder(a.user.token, a.order.id)).body.status, 'CONFIRMED');
+  assert.equal(await reservationStatus(a.reservationId), 'CONFIRMED');
+  assert.equal(await outboxCount('order.cancelled', a.order.id), 0);
+  assert.equal((await ledger(a.store, a.product))!.sold, 1);
+
+  // After PAID, before confirm (the webhook's own confirm call has not happened yet).
+  const b = await newOrder('x13b');
+  await db!.query(`UPDATE checkout.orders SET status = 'PAID', updated_at = now() WHERE id = $1`, [b.order.id]);
+  assert.equal((await sendWebhook(paymentEvent(b.order.id, 'payment.failed'))).status, 200);
+  assert.notEqual((await getOrder(b.user.token, b.order.id)).body.status, 'CANCELLED');
+  await waitForOrderStatus(b.user.token, b.order.id, 'CONFIRMED', 8000); // the recovery loop finishes it
+  assert.equal(await outboxCount('order.cancelled', b.order.id), 0);
+});
+
+test('X14 several success webhooks (different event ids) after a cancel: exactly one refund', { skip: NEEDS_DB }, async () => {
+  const { store, product, user, order } = await newOrder('x14');
+  assert.equal((await sendWebhook(paymentEvent(order.id, 'payment.failed'))).status, 200);
+  await waitForOrderStatus(user.token, order.id, 'CANCELLED');
+
+  const run = await storm(Array.from({ length: 5 }, () => () => sendWebhook(paymentEvent(order.id))));
+  printSummary('X14', run);
+  assert.deepEqual(countStatuses(run.results), { 200: 5 });
+  assert.equal((await sendWebhook(paymentEvent(order.id))).status, 200, 'one more after REFUNDED');
+
+  await waitForOrderStatus(user.token, order.id, 'REFUNDED');
+  assert.equal(await outboxCount('payment.refund_requested', order.id), 1);
+  const l = (await ledger(store, product))!;
+  assert.deepEqual({ available: l.available, reserved: l.reserved, sold: l.sold }, { available: 1, reserved: 0, sold: 0 });
+});
+
+test('X15 success and failure webhooks for the same order at the same moment, on 20 orders: one outcome each', { skip: NEEDS_DB }, async () => {
+  const orders = [];
+  for (let i = 0; i < 20; i++) orders.push(await newOrder('x15'));
+  const run = await storm(orders.flatMap((o) => [
+    () => sendWebhook(paymentEvent(o.order.id)),
+    () => sendWebhook(paymentEvent(o.order.id, 'payment.failed')),
+  ]));
+  printSummary('X15', run);
+  assert.deepEqual(countStatuses(run.results), { 200: 40 });
+
+  // Success first: CONFIRMED, and the failure that follows is ignored.
+  // Failure first: CANCELLED, then the success is "paid after cancel", so REFUNDED.
+  const outcomes: Record<string, number> = {};
+  for (const o of orders) {
+    await waitFor(`order ${o.order.id} settles`, async () => {
+      const row = await orderRow(o.order.id);
+      return row.status === 'CONFIRMED' || (row.status === 'REFUNDED' && row.released_at !== null);
+    }, 8000);
+    const status = (await orderRow(o.order.id)).status;
+    const res = await reservationStatus(o.reservationId);
+    const l = (await ledger(o.store, o.product))!;
+    const key = `${status}/${res}`;
+    outcomes[key] = (outcomes[key] ?? 0) + 1;
+    if (status === 'CONFIRMED') {
+      assert.equal(res, 'CONFIRMED');
+      assert.deepEqual({ available: l.available, sold: l.sold }, { available: 0, sold: 1 });
+      assert.equal(await outboxCount('order.cancelled', o.order.id), 0);
+      assert.equal(await outboxCount('payment.refund_requested', o.order.id), 0);
+    } else {
+      assert.equal(res, 'RELEASED');
+      assert.deepEqual({ available: l.available, sold: l.sold }, { available: 1, sold: 0 });
+      assert.equal(await outboxCount('order.confirmed', o.order.id), 0);
+      assert.equal(await outboxCount('payment.refund_requested', o.order.id), 1);
+    }
+    assert.deepEqual(ledgerProblems(l), []);
+  }
+  console.log(`  [X15] outcomes: ${JSON.stringify(outcomes)}`);
 });

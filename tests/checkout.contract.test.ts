@@ -4,6 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import {
   api, db, evalSetup, newId, reserve, checkout, getOrder, sendWebhook, paymentEvent, signatureHeader,
   waitForOrderStatus, newOrder, ledger, ledgerProblems, UUID, NEEDS_DB,
@@ -196,4 +197,30 @@ test('K11 a success webhook with the wrong amount is refused and changes nothing
   const { amount: _omit, ...noAmount } = paymentEvent(b.order.id);
   assert.equal((await sendWebhook(noAmount)).status, 200);
   await waitForOrderStatus(b.user.token, b.order.id, 'CONFIRMED');
+});
+
+// Caddy blocks /internal from outside (C11). This checks the second lock: inventory itself
+// refuses a caller without the right X-Service-Token. It runs inside the checkout container,
+// on the private network, using that container's own SERVICE_TOKEN (never printed).
+test('K12 inventory /internal routes refuse a missing or wrong service token', { skip: NEEDS_DB }, async () => {
+  const script = `
+    const t = process.env.SERVICE_TOKEN;
+    const cases = {
+      none: {},
+      wrong: { 'x-service-token': 'wrong' },
+      sameLength: { 'x-service-token': 'x'.repeat(t.length) },
+      right: { 'x-service-token': t },
+    };
+    Promise.all(Object.entries(cases).map(async ([name, h]) => {
+      const res = await fetch('http://inventory:3000/internal/reservations/' + crypto.randomUUID() + '/confirm', {
+        method: 'POST', headers: { 'content-type': 'application/json', ...h },
+        body: JSON.stringify({ order_id: crypto.randomUUID() }),
+      });
+      return [name, res.status];
+    })).then((r) => console.log(JSON.stringify(Object.fromEntries(r))));`;
+  const out = execFileSync('docker', ['compose', 'exec', '-T', 'checkout', 'node', '-e', script],
+    { cwd: new URL('..', import.meta.url), encoding: 'utf8' });
+  const statuses = JSON.parse(out.trim().split('\n').pop()!);
+  assert.deepEqual(statuses, { none: 401, wrong: 401, sameLength: 401, right: 404 },
+    'the right token gets past the check (404: no such reservation), every other gets 401');
 });
