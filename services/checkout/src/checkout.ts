@@ -122,7 +122,7 @@ export function registerCheckoutRoutes(app: FastifyInstance): void {
       if (created) {
         await insertOutbox(client, {
           topic: 'payments.commands', key: created.id, type: 'payment.requested', correlationId: corrId,
-          data: { order_id: created.id, amount: created.amount },
+          data: { order_id: created.id, amount: created.amount, store_id: created.store_id },
         });
       } else {
         ({ rows: [created] } = await client.query<Order>('SELECT * FROM orders WHERE reservation_id = $1', [reservationId]));

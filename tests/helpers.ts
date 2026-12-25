@@ -3,6 +3,7 @@
 // If DATABASE_URL is set (local runs), they also read Postgres to check the books.
 
 import { createHmac, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import pg from 'pg';
 
 export const BASE_URL = (process.env.BASE_URL ?? 'http://localhost').replace(/\/$/, '');
@@ -334,3 +335,14 @@ export async function waitFor(what: string, check: () => Promise<boolean>, timeo
   throw new Error(`timed out after ${timeoutMs} ms waiting for: ${what}`);
 }
 
+// Reads the messages of a topic written since sinceMs, using rpk inside the Redpanda
+// container, so the tests need no Kafka library. Local runs only.
+export function topicMessages(topic: string, sinceMs: number): Array<{ key: string; value: any; partition: number }> {
+  const out = execFileSync('docker', ['compose', 'exec', '-T', 'redpanda',
+    'rpk', 'topic', 'consume', topic, '-o', `@${sinceMs}:end`, '-f', '%p\t%k\t%v\n'],
+    { cwd: new URL('..', import.meta.url), encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  return out.split('\n').filter(Boolean).map((line) => {
+    const [partition, key, value] = line.split('\t');
+    return { partition: Number(partition), key, value: JSON.parse(value) };
+  });
+}

@@ -175,7 +175,7 @@ test('K10 checkout writes one payment.requested event with the amount', { skip: 
     `SELECT topic, data FROM checkout.outbox WHERE type = 'payment.requested' AND data->>'order_id' = $1`, [order.id]);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].topic, 'payments.commands');
-  assert.deepEqual(rows[0].data, { order_id: order.id, amount: 9900 });
+  assert.deepEqual(rows[0].data, { order_id: order.id, amount: 9900, store_id: order.store_id });
 });
 
 test('K11 a success webhook with the wrong amount is refused and changes nothing; no amount is accepted', async () => {

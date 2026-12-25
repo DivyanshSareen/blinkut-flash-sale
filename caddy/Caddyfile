@@ -23,7 +23,10 @@
 # The site address comes from .env:
 #   http://localhost          plain HTTP for local development
 #   34-126-211-8.sslip.io    on the VM; a bare domain makes Caddy fetch an HTTPS certificate
-{$SITE_ADDRESS} {
+# http://caddy is a second address for the same routes, used only from inside Docker's
+# network: the payment mock posts its webhooks there, through the gateway like a real
+# provider. It serves exactly the public routes, and /internal stays blocked.
+{$SITE_ADDRESS}, http://caddy {
 	# Service-to-service routes are never reachable from outside.
 	handle /internal* {
 		respond "Forbidden" 403

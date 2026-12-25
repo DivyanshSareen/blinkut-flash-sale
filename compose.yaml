@@ -67,6 +67,80 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Kafka-compatible broker, one container. Private: no published port.
+  redpanda:
+    image: redpandadata/redpanda:v26.3.2
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container        # single-node settings for one machine
+      - --smp=1
+      - --memory=1G
+      - --kafka-addr=0.0.0.0:9092
+      - --advertise-kafka-addr=redpanda:9092
+      - --set                       # topics come only from shared/kafka.ts
+      - redpanda.auto_create_topics_enabled=false
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data   # keeps topics (inventory.events forever) across restarts
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # One outbox relay per schema, from the same code. Each needs its service's tables,
+  # so it waits for that service to be healthy (the service creates them at start).
+  inventory-relay:
+    build:
+      context: ./services
+      dockerfile: relay/Dockerfile
+    environment:
+      SCHEMA: inventory
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/blinkut
+      KAFKA_BROKERS: redpanda:9092
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+    restart: unless-stopped
+
+  checkout-relay:
+    build:
+      context: ./services
+      dockerfile: relay/Dockerfile
+    environment:
+      SCHEMA: checkout
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/blinkut
+      KAFKA_BROKERS: redpanda:9092
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      checkout:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Stands in for a payment provider: reads payment.requested and posts signed webhooks
+  # through Caddy (http://caddy is a second address of the same site, see the Caddyfile).
+  payment-mock:
+    build:
+      context: ./services
+      dockerfile: payment-mock/Dockerfile
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      WEBHOOK_URL: http://caddy/api/payments/webhook
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set WEBHOOK_SECRET in .env}
+      PAYMENT_DELAY_MS: ${PAYMENT_DELAY_MS:-200}
+      PAYMENT_FAILURE_RATE: ${PAYMENT_FAILURE_RATE:-0}
+      PAYMENT_MOCK_SKIP_PREFIX: ${PAYMENT_MOCK_SKIP_PREFIX:-selftest-nopay-}
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      caddy:
+        condition: service_healthy
+    restart: unless-stopped
+
   caddy:
     image: caddy:2
     environment:
@@ -93,5 +167,6 @@ services:
 
 volumes:
   pgdata:
+  redpanda_data:
   caddy_data:
   caddy_config:
