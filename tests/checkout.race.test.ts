@@ -8,7 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   db, evalSetup, newId, reserve, checkout, getOrder, sendWebhook, paymentEvent, waitForOrderStatus,
   newOrder, storm, stormInWaves, countStatuses, printSummary, ledger, ledgerProblems, waitFor, sleep,
-  NEEDS_DB,
+  NEEDS_DB, nopayStore,
 } from './helpers.ts';
 
 after(() => db?.end());
@@ -44,7 +44,7 @@ async function outboxCount(type: string, orderId: string): Promise<number> {
 }
 
 test('X1 the same checkout sent 20 times at once: one order, one payment request', async () => {
-  const store = newId('x1'), product = newId('p');
+  const store = nopayStore('x1'), product = newId('p');
   const [user] = await evalSetup(store, product, 1, 1);
   const r = await reserve(user.token, store, product, 1);
   const key = randomUUID();
@@ -70,7 +70,7 @@ test('X1 the same checkout sent 20 times at once: one order, one payment request
 });
 
 test('X2 twenty different keys for one reservation: one order, and every key gets it back', async () => {
-  const store = newId('x2'), product = newId('p');
+  const store = nopayStore('x2'), product = newId('p');
   const [user] = await evalSetup(store, product, 1, 1);
   const r = await reserve(user.token, store, product, 1);
   const keys = Array.from({ length: 20 }, () => randomUUID());
@@ -134,7 +134,7 @@ test('X4 a success webhook after cancellation refunds; it never confirms', async
 });
 
 test('X5 confirm racing expiry on 100 orders: each ends in one state, and the books balance', { skip: NEEDS_DB }, async () => {
-  const store = newId('x5'), product = newId('p');
+  const store = nopayStore('x5'), product = newId('p');
   const users = await evalSetup(store, product, 100, 100);
   const orders: { user: typeof users[0]; reservationId: string; orderId: string }[] = [];
   for (const u of users) {
@@ -192,7 +192,7 @@ test('X5 confirm racing expiry on 100 orders: each ends in one state, and the bo
 });
 
 test('X6 checkout dies between step 2 and step 3: the retry resumes with the same order, never a permanent 409', { skip: NEEDS_DB }, async () => {
-  const store = newId('x6'), product = newId('p');
+  const store = nopayStore('x6'), product = newId('p');
   const [user] = await evalSetup(store, product, 1, 1);
   const r = await reserve(user.token, store, product, 1);
   const key = randomUUID();
@@ -238,7 +238,7 @@ test('X7 recovery loop: no webhook for 120 s cancels the order and returns the s
 });
 
 test('X8 inventory moved the hold to PAYING but the answer was lost: a retry with a new key gets that order', { skip: NEEDS_DB }, async () => {
-  const store = newId('x8'), product = newId('p');
+  const store = nopayStore('x8'), product = newId('p');
   const [user, other] = await evalSetup(store, product, 1, 2);
   const r = await reserve(user.token, store, product, 1);
   const rid = r.body.reservation_id;

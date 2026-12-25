@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   api, db, evalSetup, newId, reserve, checkout, getOrder, sendWebhook, paymentEvent, signatureHeader,
-  waitForOrderStatus, newOrder, ledger, ledgerProblems, UUID, NEEDS_DB,
+  waitForOrderStatus, newOrder, nopayStore, ledger, ledgerProblems, UUID, NEEDS_DB,
 } from './helpers.ts';
 
 after(() => db?.end());
@@ -40,7 +40,7 @@ test('K1 checkout returns the order; a signed success webhook makes it CONFIRMED
 });
 
 test('K2 checkout input: 401 without token, 400 without Idempotency-Key or with a bad reservation_id', async () => {
-  const store = newId('k2'), product = newId('p');
+  const store = nopayStore('k2'), product = newId('p');
   const [user] = await evalSetup(store, product, 1, 1);
   const r = await reserve(user.token, store, product, 1);
 
@@ -59,7 +59,7 @@ test('K2 checkout input: 401 without token, 400 without Idempotency-Key or with 
 
 test('K3 GET /api/orders/:id: 404 for another user, unknown id or bad id; 401 without token', async () => {
   const { order } = await newOrder('k3');
-  const [stranger] = await evalSetup(newId('k3x'), newId('p'), 0, 1);
+  const [stranger] = await evalSetup(nopayStore('k3x'), newId('p'), 0, 1);
   assert.equal((await getOrder(stranger.token, order.id)).status, 404, 'another user');
   assert.equal((await getOrder(stranger.token, randomUUID())).status, 404, 'unknown id');
   assert.equal((await getOrder(stranger.token, 'nope')).status, 404, 'not a uuid');
@@ -67,7 +67,7 @@ test('K3 GET /api/orders/:id: 404 for another user, unknown id or bad id; 401 wi
 });
 
 test('K4 checkout of another user\'s reservation returns 409 and makes no order', async () => {
-  const store = newId('k4'), product = newId('p');
+  const store = nopayStore('k4'), product = newId('p');
   const [owner, thief] = await evalSetup(store, product, 1, 2);
   const r = await reserve(owner.token, store, product, 1);
   const res = await checkout(thief.token, r.body.reservation_id);
@@ -82,7 +82,7 @@ test('K4 checkout of another user\'s reservation returns 409 and makes no order'
 });
 
 test('K5 checkout of an expired reservation returns 409 and makes no order', { skip: NEEDS_DB }, async () => {
-  const store = newId('k5'), product = newId('p');
+  const store = nopayStore('k5'), product = newId('p');
   const [user] = await evalSetup(store, product, 1, 1);
   const r = await reserve(user.token, store, product, 1);
   await db!.query(`UPDATE inventory.reservations SET expires_at = now() - interval '1 second' WHERE id = $1`, [r.body.reservation_id]);
@@ -93,7 +93,7 @@ test('K5 checkout of an expired reservation returns 409 and makes no order', { s
 });
 
 test('K6 the same Idempotency-Key returns the stored order; with a different body it returns 422', async () => {
-  const store = newId('k6'), product = newId('p');
+  const store = nopayStore('k6'), product = newId('p');
   const [user] = await evalSetup(store, product, 2, 1);
   const r1 = await reserve(user.token, store, product, 1);
   const r2 = await reserve(user.token, store, product, 1);

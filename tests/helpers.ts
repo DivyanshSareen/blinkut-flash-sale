@@ -58,6 +58,14 @@ export function newId(prefix: string): string {
   return `${prefix}-${randomUUID().slice(0, 8)}`;
 }
 
+// The payment mock never pays orders in stores whose id starts with this prefix
+// (PAYMENT_MOCK_SKIP_PREFIX), so tests that send their own webhooks, or wait for a
+// timeout, are not raced by it.
+export const NOPAY_PREFIX = 'selftest-nopay-';
+export function nopayStore(prefix: string): string {
+  return newId(NOPAY_PREFIX + prefix);
+}
+
 export type User = { id: string; token: string };
 
 export async function evalSetup(storeId: string, productId: string, stock: number, users: number): Promise<User[]> {
@@ -124,7 +132,7 @@ export async function waitForOrderStatus(token: string, orderId: string, status:
 
 // A fresh product with stock 1, one user, one hold and one checkout: the starting point of most tests.
 export async function newOrder(prefix = 'ck'): Promise<{ store: string; product: string; user: User; reservationId: string; order: any }> {
-  const store = newId(prefix), product = newId('p');
+  const store = nopayStore(prefix), product = newId('p');
   const [user] = await evalSetup(store, product, 1, 1);
   const r = await reserve(user.token, store, product, 1);
   if (r.status !== 201) throw new Error(`reserve failed: ${r.status} ${JSON.stringify(r.body)}`);
@@ -325,3 +333,4 @@ export async function waitFor(what: string, check: () => Promise<boolean>, timeo
   }
   throw new Error(`timed out after ${timeoutMs} ms waiting for: ${what}`);
 }
+
