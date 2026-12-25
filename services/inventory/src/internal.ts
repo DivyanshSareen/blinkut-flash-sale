@@ -12,18 +12,23 @@ import { pool, retryOnDeadlock } from './db.ts';
 import { hasServiceToken } from '../../shared/auth.ts';
 import { asObject, isId, isUuid } from '../../shared/validate.ts';
 
-// HELD -> PAYING, hold extended to 180 s. A repeat for the same order (first reply lost)
-// matches the second branch. Both branches require the hold not to have run out.
+// HELD -> PAYING for this order, hold extended to 180 s.
+// Already PAYING (same user): a repeat whose first reply was lost, maybe with a new
+// Idempotency-Key and so a new order id. The order id already stored is kept and returned,
+// and checkout uses it, so the order is written under the id inventory knows. Without this,
+// a lost reply would lock the unit for 180 s for every retry with a fresh key.
+// Both branches require the hold not to have run out.
 // Also returns the price, so checkout can charge the right amount.
 const START_PAYMENT_SQL = `
 WITH r AS (
   UPDATE reservations
-  SET status = 'PAYING', order_id = $2::uuid, expires_at = now() + interval '180 seconds', updated_at = now()
-  WHERE id = $1::uuid AND user_id = $3::text AND expires_at > now()
-    AND (status = 'HELD' OR (status = 'PAYING' AND order_id = $2::uuid))
-  RETURNING store_id, product_id, qty
+  SET status = 'PAYING',
+      order_id = CASE WHEN status = 'HELD' THEN $2::uuid ELSE order_id END,
+      expires_at = now() + interval '180 seconds', updated_at = now()
+  WHERE id = $1::uuid AND user_id = $3::text AND expires_at > now() AND status IN ('HELD', 'PAYING')
+  RETURNING store_id, product_id, qty, order_id
 )
-SELECT r.store_id, r.product_id, r.qty, p.price
+SELECT r.store_id, r.product_id, r.qty, r.order_id, p.price
 FROM r JOIN products p ON p.store_id = r.store_id AND p.product_id = r.product_id`;
 
 // PAYING -> CONFIRMED, and the units move from reserved to sold.
@@ -83,7 +88,7 @@ export function registerInternalRoutes(app: FastifyInstance): void {
         () => pool.query(START_PAYMENT_SQL, [req.params.id, body.order_id, body.user_id]),
         deadlockLogger(req.log, 'start-payment'),
       );
-      // No row: unknown, someone else's, expired, or already paying for another order.
+      // No row: unknown, someone else's, expired, or no longer HELD or PAYING.
       if (rows.length === 0) return reply.code(409).send({ error: 'reservation_unavailable' });
       return reply.send(rows[0]);
     });

@@ -237,6 +237,32 @@ test('X7 recovery loop: no webhook for 120 s cancels the order and returns the s
   assert.deepEqual(ledgerProblems((await ledger(store, product))!), []);
 });
 
+test('X8 inventory moved the hold to PAYING but the answer was lost: a retry with a new key gets that order', { skip: NEEDS_DB }, async () => {
+  const store = newId('x8'), product = newId('p');
+  const [user, other] = await evalSetup(store, product, 1, 2);
+  const r = await reserve(user.token, store, product, 1);
+  const rid = r.body.reservation_id;
+  // What start-payment leaves behind when checkout gave up after 500 ms: PAYING for an
+  // order id that was never written to checkout.orders, and no idempotency row for the new key.
+  const lostOrderId = randomUUID();
+  await db!.query(
+    `UPDATE inventory.reservations SET status = 'PAYING', order_id = $2, expires_at = now() + interval '180 seconds'
+      WHERE id = $1 AND status = 'HELD'`, [rid, lostOrderId]);
+
+  assert.equal((await checkout(other.token, rid)).status, 409, 'another user still cannot take it');
+
+  const retry = await checkout(user.token, rid); // a fresh Idempotency-Key
+  assert.equal(retry.status, 201, `expected 201, got ${retry.status} ${JSON.stringify(retry.body)}`);
+  assert.equal(retry.body.id, lostOrderId, 'the retry adopts the order inventory already knows');
+  assert.equal(retry.body.status, 'PENDING_PAYMENT');
+  assert.equal((await ordersFor(rid)).length, 1);
+  assert.equal(await outboxCount('payment.requested', lostOrderId), 1);
+
+  assert.equal((await sendWebhook(paymentEvent(lostOrderId))).status, 200);
+  await waitForOrderStatus(user.token, lostOrderId, 'CONFIRMED');
+  assert.equal((await ledger(store, product))!.sold, 1);
+});
+
 test('X9 recovery loop: an order stuck at PAID (confirm never ran) becomes CONFIRMED', { skip: NEEDS_DB }, async () => {
   const { store, product, user, reservationId, order } = await newOrder('x9');
   // The webhook committed PAID and the process died before calling inventory.

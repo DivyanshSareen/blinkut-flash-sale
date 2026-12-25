@@ -106,13 +106,16 @@ export function registerCheckoutRoutes(app: FastifyInstance): void {
       return reply.code(409).send({ error: 'reservation_unavailable' });
     }
 
-    // Step 3
+    // Step 3. The order id comes from inventory: usually our own claim.orderId, but if an
+    // earlier attempt (with another key) moved the hold to PAYING and lost the reply, it is
+    // that attempt's id. ON CONFLICT DO NOTHING covers both unique keys (id and reservation_id)
+    // in case that earlier attempt is still running and inserts the same order first.
     const order = await withTransaction(async (client) => {
       const inserted = await client.query<Order>(
         `INSERT INTO orders (id, user_id, reservation_id, store_id, product_id, qty, amount, status, correlation_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING_PAYMENT', $8)
-         ON CONFLICT (reservation_id) DO NOTHING RETURNING *`,
-        [claim.orderId, userId, reservationId, hold.body.store_id, hold.body.product_id,
+         ON CONFLICT DO NOTHING RETURNING *`,
+        [hold.body.order_id, userId, reservationId, hold.body.store_id, hold.body.product_id,
           hold.body.qty, hold.body.qty * hold.body.price, corrId],
       );
       let created = inserted.rows[0];
