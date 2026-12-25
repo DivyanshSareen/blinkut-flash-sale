@@ -10,6 +10,16 @@
 	}
 }
 
+# The same for the checkout replicas.
+(checkout) {
+	reverse_proxy {
+		dynamic a checkout 3000 {
+			refresh 1s
+		}
+		lb_policy round_robin
+	}
+}
+
 # The site address comes from .env:
 #   http://localhost          plain HTTP for local development
 #   34-126-211-8.sslip.io    on the VM; a bare domain makes Caddy fetch an HTTPS certificate
@@ -21,6 +31,17 @@
 
 	handle /health {
 		import inventory
+	}
+
+	# Checkout's routes come before the general /api/* rule; Caddy uses the first handle that matches.
+	handle /api/checkout {
+		import checkout
+	}
+	handle /api/orders/* {
+		import checkout
+	}
+	handle /api/payments/* {
+		import checkout
 	}
 
 	handle /api/* {

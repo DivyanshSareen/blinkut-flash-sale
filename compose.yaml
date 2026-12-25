@@ -43,6 +43,30 @@ services:
       retries: 10
     restart: unless-stopped
 
+  checkout:
+    build:
+      context: ./services
+      dockerfile: checkout/Dockerfile
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/blinkut
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      SERVICE_TOKEN: ${SERVICE_TOKEN:?set SERVICE_TOKEN in .env}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set WEBHOOK_SECRET in .env}
+      INVENTORY_URL: http://inventory:3000   # Docker's DNS spreads calls over inventory replicas
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   caddy:
     image: caddy:2
     environment:
@@ -57,6 +81,8 @@ services:
       - caddy_config:/config
     depends_on:
       inventory:
+        condition: service_healthy
+      checkout:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/config/"]

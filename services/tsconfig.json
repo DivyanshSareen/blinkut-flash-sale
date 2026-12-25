@@ -10,5 +10,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["shared", "inventory/src"]
+  "include": ["shared", "inventory/src", "checkout/src"]
 }

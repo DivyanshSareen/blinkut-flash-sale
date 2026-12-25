@@ -23,11 +23,14 @@ export type Result = {
 export async function api(
   method: string,
   path: string,
-  opts: { body?: unknown; token?: string; headers?: Record<string, string> } = {},
+  opts: { body?: unknown; rawBody?: string; token?: string; headers?: Record<string, string> } = {},
 ): Promise<Result> {
   const headers: Record<string, string> = { ...opts.headers };
   let body: string | undefined;
-  if (opts.body !== undefined) {
+  if (opts.rawBody !== undefined) {
+    headers['content-type'] = 'application/json';
+    body = opts.rawBody; // sent byte for byte, so a signature over it stays valid
+  } else if (opts.body !== undefined) {
     headers['content-type'] = 'application/json';
     body = JSON.stringify(opts.body);
   }
@@ -69,6 +72,65 @@ export async function evalSetup(storeId: string, productId: string, stock: numbe
 
 export function reserve(token: string, storeId: string, productId: string, qty: unknown = 1): Promise<Result> {
   return api('POST', '/api/cart/reserve', { token, body: { store_id: storeId, product_id: productId, qty } });
+}
+
+// ---------- Checkout and payment webhooks ----------
+
+export const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET ?? 'whsec_aiopen_r2_test';
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// key: null sends no Idempotency-Key header at all.
+export function checkout(token: string, reservationId: unknown, key: string | null = randomUUID(), body?: unknown): Promise<Result> {
+  const headers: Record<string, string> = key === null ? {} : { 'idempotency-key': key };
+  return api('POST', '/api/checkout', { token, headers, body: body ?? { reservation_id: reservationId } });
+}
+
+export function getOrder(token: string, orderId: string): Promise<Result> {
+  return api('GET', `/api/orders/${orderId}`, { token });
+}
+
+// X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>, as in CLAUDE.md.
+export function signatureHeader(raw: string, secret = WEBHOOK_SECRET, t = Math.floor(Date.now() / 1000)): string {
+  const v1 = createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex');
+  return `t=${t},v1=${v1}`;
+}
+
+// signature: undefined signs correctly, null sends no header, a string is sent as-is.
+export function sendWebhook(
+  payload: unknown,
+  opts: { secret?: string; t?: number; signature?: string | null; raw?: string } = {},
+): Promise<Result> {
+  const raw = opts.raw ?? JSON.stringify(payload);
+  const signature = opts.signature === undefined ? signatureHeader(raw, opts.secret, opts.t) : opts.signature;
+  const headers: Record<string, string> = signature === null ? {} : { 'x-signature': signature };
+  return api('POST', '/api/payments/webhook', { rawBody: raw, headers });
+}
+
+export function paymentEvent(orderId: string, type = 'payment.succeeded') {
+  return { event_id: randomUUID(), type, order_id: orderId, amount: 9900 };
+}
+
+// Polls until the order reaches the status, so tests do not depend on exact timing.
+export async function waitForOrderStatus(token: string, orderId: string, status: string, timeoutMs = 5000): Promise<Result> {
+  const deadline = Date.now() + timeoutMs;
+  let last: Result;
+  do {
+    last = await getOrder(token, orderId);
+    if (last.status === 200 && last.body.status === status) return last;
+    await sleep(100);
+  } while (Date.now() < deadline);
+  throw new Error(`order ${orderId} did not reach ${status} in ${timeoutMs} ms; last: ${last.status} ${JSON.stringify(last.body)}`);
+}
+
+// A fresh product with stock 1, one user, one hold and one checkout: the starting point of most tests.
+export async function newOrder(prefix = 'ck'): Promise<{ store: string; product: string; user: User; reservationId: string; order: any }> {
+  const store = newId(prefix), product = newId('p');
+  const [user] = await evalSetup(store, product, 1, 1);
+  const r = await reserve(user.token, store, product, 1);
+  if (r.status !== 201) throw new Error(`reserve failed: ${r.status} ${JSON.stringify(r.body)}`);
+  const c = await checkout(user.token, r.body.reservation_id);
+  if (c.status !== 201) throw new Error(`checkout failed: ${c.status} ${JSON.stringify(c.body)}`);
+  return { store, product, user, reservationId: r.body.reservation_id, order: c.body };
 }
 
 // A hand-made HS256 JWT, used only to prove the server rejects tokens it did not sign.
@@ -179,6 +241,7 @@ export type Ledger = {
   seeded: number;
   version: number;
   held: number; // sum of qty over HELD and PAYING reservations
+  confirmed: number; // sum of qty over CONFIRMED reservations
 };
 
 // One statement, so every number comes from the same snapshot.
@@ -187,7 +250,10 @@ export async function ledger(storeId: string, productId: string): Promise<Ledger
     `SELECT s.available, s.reserved, s.sold, s.seeded, s.version::int AS version,
             (SELECT coalesce(sum(r.qty), 0)::int FROM inventory.reservations r
               WHERE r.store_id = s.store_id AND r.product_id = s.product_id
-                AND r.status IN ('HELD', 'PAYING')) AS held
+                AND r.status IN ('HELD', 'PAYING')) AS held,
+            (SELECT coalesce(sum(r.qty), 0)::int FROM inventory.reservations r
+              WHERE r.store_id = s.store_id AND r.product_id = s.product_id
+                AND r.status = 'CONFIRMED') AS confirmed
        FROM inventory.stock s
       WHERE s.store_id = $1 AND s.product_id = $2`,
     [storeId, productId],
@@ -195,13 +261,16 @@ export async function ledger(storeId: string, productId: string): Promise<Ledger
   return rows[0];
 }
 
-// The two rules: the stock row adds up, and "reserved" matches the open holds.
-// A hold returned twice keeps the first rule but breaks the second.
+// The rules: the stock row adds up, "reserved" matches the open holds, and "sold"
+// matches the confirmed reservations. A hold returned twice keeps the first rule but
+// breaks the second; a double confirm breaks the third.
+// (The third assumes no eval setup ran after a confirm: setup resets sold to 0.)
 export function ledgerProblems(l: Ledger): string[] {
   const problems: string[] = [];
   if (l.available < 0 || l.reserved < 0 || l.sold < 0) problems.push(`negative value: ${JSON.stringify(l)}`);
   if (l.available + l.reserved + l.sold !== l.seeded) problems.push(`available+reserved+sold != seeded: ${JSON.stringify(l)}`);
   if (l.reserved !== l.held) problems.push(`reserved != open holds: ${JSON.stringify(l)}`);
+  if (l.sold !== l.confirmed) problems.push(`sold != confirmed reservations: ${JSON.stringify(l)}`);
   return problems;
 }
 
