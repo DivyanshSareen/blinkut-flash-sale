@@ -91,11 +91,19 @@ export async function cancelUnpaidOrder(orderId: string, reason: string): Promis
   });
 }
 
-// Hand a cancelled order's hold back to inventory. Recorded once inventory has answered,
-// so the recovery loop stops retrying it.
+// Hand a cancelled order's hold back to inventory. Recorded only on a final answer, so the
+// recovery loop keeps retrying anything else (inventory down, or 400/401 from a bad deploy
+// such as a wrong SERVICE_TOKEN, which a later fix of the setting will clear).
+//   200: released now, or already released, or the sweeper expired it: the stock is back.
+//   404: inventory has no such reservation: nothing to give back.
+//   409: the hold is in a state release cannot change (should not happen): logged, not retried.
 export async function releaseCancelledOrder(order: Order, log: FastifyBaseLogger): Promise<void> {
   const answer = await releaseReservation(order.reservation_id, order.id, order.correlation_id);
   if (!answer) return; // inventory unreachable: the recovery loop tries again
+  if (![200, 404, 409].includes(answer.status)) {
+    log.warn({ order_id: order.id, status: answer.status, body: answer.body }, 'release refused, will retry');
+    return;
+  }
   if (answer.status !== 200) log.warn({ order_id: order.id, status: answer.status, body: answer.body }, 'unexpected answer to release');
   await pool.query('UPDATE orders SET released_at = now() WHERE id = $1 AND released_at IS NULL', [order.id]);
 }
