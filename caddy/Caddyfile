@@ -1,0 +1,33 @@
+# Sends a request to one of the inventory replicas. "dynamic a" looks up every
+# inventory container in Docker's DNS each second, so `--scale inventory=2` spreads the load.
+# (A snippet must be defined before the site that imports it.)
+(inventory) {
+	reverse_proxy {
+		dynamic a inventory 3000 {
+			refresh 1s
+		}
+		lb_policy round_robin
+	}
+}
+
+# The site address comes from .env:
+#   http://localhost          plain HTTP for local development
+#   34-131-131-47.sslip.io    on the VM; a bare domain makes Caddy fetch an HTTPS certificate
+{$SITE_ADDRESS} {
+	# Service-to-service routes are never reachable from outside.
+	handle /internal* {
+		respond "Forbidden" 403
+	}
+
+	handle /health {
+		import inventory
+	}
+
+	handle /api/* {
+		import inventory
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+}
