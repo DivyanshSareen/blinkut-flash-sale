@@ -10,6 +10,7 @@ export const config = {
   port: Number(process.env.PORT ?? 3000),
   databaseUrl: required('DATABASE_URL'),
   jwtSecret: required('JWT_SECRET'),
+  serviceToken: required('SERVICE_TOKEN'),
   evalMode: process.env.EVAL_MODE === 'true',
   dbPoolSize: Number(process.env.DB_POOL_SIZE ?? 20),
 };

@@ -6,6 +6,7 @@ import { config } from './config.ts';
 import { pool, applySchema } from './db.ts';
 import { registerEvalRoutes } from './eval.ts';
 import { registerReserveRoutes } from './reserve.ts';
+import { registerInternalRoutes } from './internal.ts';
 import { startSweeper } from './sweeper.ts';
 
 const app = Fastify({ logger: true, disableRequestLogging: true });
@@ -28,6 +29,7 @@ app.get('/health', async (_req, reply) => {
 
 registerEvalRoutes(app);
 registerReserveRoutes(app);
+registerInternalRoutes(app);
 
 await applySchema();
 const sweeper = startSweeper(app.log);

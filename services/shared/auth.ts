@@ -48,3 +48,8 @@ export function userFromRequest(req: FastifyRequest, secret: string): string | n
   return claims.sub;
 }
 
+// /internal routes: the caller must send X-Service-Token with the shared secret.
+export function hasServiceToken(req: FastifyRequest, expected: string): boolean {
+  const given = req.headers['x-service-token'];
+  return typeof given === 'string' && sameBytes(Buffer.from(given), Buffer.from(expected));
+}
