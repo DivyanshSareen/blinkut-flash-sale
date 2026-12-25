@@ -269,9 +269,9 @@ Serve it over HTTPS on the live link, with a read-only token in the README. For 
 
 ## Deployment
 
-The server is a Google Cloud VM running Debian 13 with Docker. HTTPS worked in a test at `https://34-131-131-47.sslip.io`.
+The server is a Google Cloud VM running Debian 13 with Docker. Live at `https://34-126-211-8.sslip.io` (static IP 34.126.211.8), deployed 25 Dec.
 
-- [ ] Make the IP static, or the URL can change when the VM restarts
+- [x] Make the IP static, or the URL can change when the VM restarts
 - [ ] Open only ports 80, 443 and SSH; keep Postgres, Redis and Redpanda private
 - [ ] Turn on `EVAL_MODE` and set the webhook secret to `whsec_aiopen_r2_test`
 - [ ] Leave the VM running from submission until 31 Jan (FAQ)

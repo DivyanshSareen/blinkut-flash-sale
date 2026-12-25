@@ -12,7 +12,7 @@
 
 # The site address comes from .env:
 #   http://localhost          plain HTTP for local development
-#   34-131-131-47.sslip.io    on the VM; a bare domain makes Caddy fetch an HTTPS certificate
+#   34-126-211-8.sslip.io    on the VM; a bare domain makes Caddy fetch an HTTPS certificate
 {$SITE_ADDRESS} {
 	# Service-to-service routes are never reachable from outside.
 	handle /internal* {
