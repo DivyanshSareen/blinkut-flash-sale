@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { config } from './config.ts';
 import { withTransaction, retryOnDeadlock } from './db.ts';
-import { signToken } from './auth.ts';
-import { asObject, correlationId, isId, isIntInRange } from './validate.ts';
+import { signToken } from '../../shared/auth.ts';
+import { asObject, correlationId, isId, isIntInRange } from '../../shared/validate.ts';
 
 const DEFAULT_PRICE_PAISE = 9900;
 const MAX_STOCK = 1_000_000;
@@ -92,7 +92,7 @@ export function registerEvalRoutes(app: FastifyInstance): void {
 
     const created = Array.from({ length: users }, () => {
       const id = randomUUID();
-      return { id, token: signToken(id) };
+      return { id, token: signToken(id, config.jwtSecret) };
     });
     return reply.code(200).send({ users: created });
   });

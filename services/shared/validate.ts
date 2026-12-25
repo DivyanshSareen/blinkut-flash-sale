@@ -3,12 +3,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 
-// Use the caller's X-Correlation-Id if it is sane, otherwise start a new one.
-export function correlationId(req: FastifyRequest): string {
-  const given = req.headers['x-correlation-id'];
-  return typeof given === 'string' && given.length > 0 && given.length <= 100 ? given : randomUUID();
-}
-
 export function isId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 100;
 }
@@ -19,4 +13,10 @@ export function isIntInRange(value: unknown, min: number, max: number): value is
 
 export function asObject(body: unknown): Record<string, unknown> | null {
   return typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+}
+
+// Use the caller's X-Correlation-Id if it is sane, otherwise start a new one.
+export function correlationId(req: FastifyRequest): string {
+  const given = req.headers['x-correlation-id'];
+  return typeof given === 'string' && given.length > 0 && given.length <= 100 ? given : randomUUID();
 }

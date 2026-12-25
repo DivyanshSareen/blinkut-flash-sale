@@ -22,7 +22,9 @@ services:
     restart: unless-stopped
 
   inventory:
-    build: ./services/inventory
+    build:
+      context: ./services            # the whole services/ folder, so shared/ is included
+      dockerfile: inventory/Dockerfile
     # No container_name and no published port, so it can be scaled; Caddy is the only way in.
     environment:
       PORT: "3000"

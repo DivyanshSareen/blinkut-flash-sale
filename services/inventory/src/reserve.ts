@@ -3,8 +3,9 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { pool } from './db.ts';
-import { userFromRequest } from './auth.ts';
-import { asObject, correlationId, isId, isIntInRange } from './validate.ts';
+import { config } from './config.ts';
+import { userFromRequest } from '../../shared/auth.ts';
+import { asObject, correlationId, isId, isIntInRange } from '../../shared/validate.ts';
 
 // The statement from DESIGN.md, with explicit types on every parameter.
 // One statement takes the stock, records the reservation and writes the event:
@@ -33,7 +34,7 @@ SELECT r.id, s.available FROM r, s`;
 export function registerReserveRoutes(app: FastifyInstance): void {
   app.post('/api/cart/reserve', async (req, reply) => {
     // 1. Token, then input. (Rate limit, sold-out flag, waiting room and write cap come on Saturday.)
-    const userId = userFromRequest(req);
+    const userId = userFromRequest(req, config.jwtSecret);
     if (!userId) return reply.code(401).send({ error: 'unauthorized' });
 
     const body = asObject(req.body);

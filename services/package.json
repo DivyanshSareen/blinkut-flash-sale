@@ -1,9 +1,8 @@
 {
-  "name": "blinkut-inventory",
+  "name": "blinkut-services",
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node src/server.ts",
     "typecheck": "tsc"
   },
   "dependencies": {
