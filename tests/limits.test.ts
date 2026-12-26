@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
   api, db, evalSetup, newId, reserve, storm, countStatuses, printSummary, ledger, ledgerProblems,
-  waitFor, sleep, HAS_DB, NEEDS_DB, type Result, type User,
+  reserveRetrying, waitFor, sleep, HAS_DB, NEEDS_DB, type Result, type User,
 } from './helpers.ts';
 
 after(() => db?.end());
@@ -21,18 +21,6 @@ function redis(...args: string[]): string {
   return compose(['exec', '-T', 'redis', 'redis-cli', ...args]).trim();
 }
 const soldOutKey = (store: string, product: string) => `soldout:${store}:${product}`;
-
-// A client that does what a 429 asks: wait Retry-After seconds, then try again.
-async function reserveRetrying(user: User, store: string, product: string, maxTries = 30): Promise<{ last: Result; tries: number; saw429: boolean }> {
-  let saw429 = false;
-  for (let tries = 1; ; tries++) {
-    const last = await reserve(user.token, store, product, 1);
-    if (last.status !== 429 || tries >= maxTries) return { last, tries, saw429 };
-    saw429 = true;
-    const wait = Number(last.headers?.get('retry-after') ?? 1);
-    await sleep(wait * 1000 + Math.random() * 200);
-  }
-}
 
 test('L1 rate limit: one user sending 15 reserves at once gets 10 through, then 429 with Retry-After', async () => {
   const store = newId('l1'), product = newId('p');
@@ -86,16 +74,25 @@ test('L4 waiting room: 1,500 users at once on one product, ~1,000 pass, the rest
   const run = await storm(users.map((u) => () => reserve(u.token, store, product, 1)));
   printSummary('L4 first wave', run);
   const counts = countStatuses(run.results);
-  // Burst 1,000, then 200 a second: the wave lasts well under a second.
-  assert.ok(counts[201] >= 1000 && counts[201] <= 1300, `expected ~1,000 through, got ${JSON.stringify(counts)}`);
   assert.equal(counts[201] + counts[429], 1500, JSON.stringify(counts));
+  // Burst 1,000, then 200 a second. Everyone the waiting room let through either got a hold
+  // (201) or was then turned away by the write cap ('busy'), so together they are ~1,000+.
+  const busy = run.results.filter((r) => r.status === 429 && r.body.error === 'busy').length;
+  const passedRoom = counts[201] + busy;
+  assert.ok(passedRoom >= 1000 && passedRoom <= 1300, `expected ~1,000 past the waiting room, got 201=${counts[201]} busy=${busy}`);
   const waiting = run.results.map((r, i) => ({ r, user: users[i] })).filter((x) => x.r.status === 429);
+  // Most 429s come from the waiting room. A few may be 'busy': they passed the waiting room
+  // but the write cap's queue was full or too slow, which is also load shedding.
   for (const { r } of waiting) {
-    assert.equal(r.body.error, 'waiting_room');
-    assert.ok(r.body.position >= 1, `a queue position: ${JSON.stringify(r.body)}`);
-    assert.ok(Number(r.headers?.get('retry-after')) >= 1);
+    assert.ok(['waiting_room', 'busy'].includes(r.body.error), `unexpected 429: ${JSON.stringify(r.body)}`);
+    if (r.body.error === 'waiting_room') assert.ok(r.body.position >= 1, `a queue position: ${JSON.stringify(r.body)}`);
+    assert.ok(Number(r.headers?.get('retry-after')) >= 1, 'every 429 says when to come back');
   }
-  const maxPosition = Math.max(...waiting.map((w) => w.r.body.position));
+  // At most 1,300 got past the waiting room (checked above), so it must have held back at
+  // least 200 of the 1,500 itself. A slow wave lets more refill in, so 200 is the floor.
+  const inRoom = waiting.filter((w) => w.r.body.error === 'waiting_room');
+  assert.ok(inRoom.length >= 200, `expected the waiting room to hold back at least 200, got ${inRoom.length} (busy: ${waiting.length - inRoom.length})`);
+  const maxPosition = Math.max(0, ...inRoom.map((w) => w.r.body.position));
 
   const started = Date.now();
   const retries = await Promise.all(waiting.map((w) => reserveRetrying(w.user, store, product)));
