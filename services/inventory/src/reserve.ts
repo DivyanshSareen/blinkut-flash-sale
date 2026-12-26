@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { pool } from './db.ts';
+import { pool, retryOnDeadlock } from './db.ts';
 import { config } from './config.ts';
 import { userFromRequest } from '../../shared/auth.ts';
 import { asObject, correlationId, isId, isIntInRange } from '../../shared/validate.ts';
@@ -58,7 +58,13 @@ export function registerReserveRoutes(app: FastifyInstance): void {
     }
     try {
       const reservationId = randomUUID();
-      const result = await pool.query(RESERVE_SQL, [reservationId, userId, store, product, qty, correlationId(req)]);
+      // Eval setup and the sweeper lock the stock row and a hold in opposite orders. When they
+      // deadlock, a reserve queued for the same stock row can be the one Postgres cancels.
+      // A cancelled statement changed nothing, so running it again is safe.
+      const result = await retryOnDeadlock(
+        () => pool.query(RESERVE_SQL, [reservationId, userId, store, product, qty, correlationId(req)]),
+        (attempt) => req.log.warn({ attempt, store_id: store, product_id: product }, 'reserve deadlocked, retrying'),
+      );
       if (result.rowCount === 0) {
         // Not enough stock. With qty 1 that means none at all: keep the flag fresh.
         if (qty === 1) setSoldOut(store, product);
