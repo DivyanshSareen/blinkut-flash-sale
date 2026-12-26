@@ -261,6 +261,26 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # The AI ops MCP server at /mcp: four read-only tools over Prometheus and Loki.
+  # MCP_TOKEN is read-only and published in the README on purpose.
+  mcp:
+    build:
+      context: ./services
+      dockerfile: mcp/Dockerfile
+    environment:
+      SERVICE_NAME: mcp
+      PORT: "3000"
+      MCP_TOKEN: ${MCP_TOKEN:?set MCP_TOKEN in .env}
+      PROMETHEUS_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
+    depends_on: [prometheus, loki]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   # ---------- Observability: logs, metrics and the public dashboard ----------
 
   # Prometheus scrapes every service's /metrics (inside Docker's network only) and Redpanda.

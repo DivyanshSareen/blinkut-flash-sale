@@ -11,7 +11,7 @@ scrape_configs:
   # Each series names its service in the "service" label the service adds itself.
   - job_name: services
     dns_sd_configs:
-      - names: [inventory, checkout, catalog, restock]
+      - names: [inventory, checkout, catalog, restock, mcp]
         type: A
         port: 3000
         refresh_interval: 5s

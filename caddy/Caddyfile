@@ -56,6 +56,11 @@
 	handle /api/payments/* {
 		import checkout
 	}
+	# The AI ops MCP server; it checks its own read-only token.
+	handle /mcp {
+		reverse_proxy mcp:3000
+	}
+
 	# The public, read-only dashboard. Grafana itself serves from the /grafana sub-path.
 	handle /grafana* {
 		reverse_proxy grafana:3000
