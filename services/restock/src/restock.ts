@@ -9,6 +9,7 @@
 // so that stock lasts another COVER minutes at the current rate.
 
 import Fastify from 'fastify';
+import { fastifyOptions, observe } from '../../shared/observability.ts';
 import { createPool, withTransaction, applySchema } from '../../shared/db.ts';
 import { createKafka, ensureTopics } from '../../shared/kafka.ts';
 import { runConsumer, type Envelope } from '../../shared/consumer.ts';
@@ -62,7 +63,8 @@ async function recordStock(event: Envelope): Promise<void> {
 
 const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
 
-const app = Fastify({ logger: true, disableRequestLogging: true });
+const app = Fastify(fastifyOptions());
+observe(app); // logs, correlation IDs and /metrics; before any route
 
 app.get('/health', async (_req, reply) => {
   try {

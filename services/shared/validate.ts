@@ -21,8 +21,13 @@ export function asObject(body: unknown): Record<string, unknown> | null {
   return typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 }
 
-// Use the caller's X-Correlation-Id if it is sane, otherwise start a new one.
+// Use the caller's X-Correlation-Id if it is sane, otherwise start a new one. Fastify calls
+// this once per request (genReqId in shared/observability.ts) and keeps the answer as req.id,
+// so every log line of the request and every event it writes carry the same ID.
+export function pickCorrelationId(given: string | string[] | undefined): string {
+  return typeof given === 'string' && /^[\w.:-]{1,100}$/.test(given) ? given : randomUUID();
+}
+
 export function correlationId(req: FastifyRequest): string {
-  const given = req.headers['x-correlation-id'];
-  return typeof given === 'string' && given.length > 0 && given.length <= 100 ? given : randomUUID();
+  return req.id;
 }

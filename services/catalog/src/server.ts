@@ -3,6 +3,7 @@
 // the same process keeps Redis up to date from inventory.events.
 
 import Fastify from 'fastify';
+import { fastifyOptions, observe } from '../../shared/observability.ts';
 import { hostname } from 'node:os';
 import { config } from './config.ts';
 import { applyEvent, readStore, type Product } from './model.ts';
@@ -11,7 +12,8 @@ import { createKafka, ensureTopics } from '../../shared/kafka.ts';
 import { runConsumer } from '../../shared/consumer.ts';
 import { isId } from '../../shared/validate.ts';
 
-const app = Fastify({ logger: true, disableRequestLogging: true });
+const app = Fastify(fastifyOptions());
+observe(app); // logs, correlation IDs and /metrics; before any route
 const redis = connectRedis(config.redisUrl);
 
 const instance = hostname();
