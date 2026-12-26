@@ -43,6 +43,11 @@ async function waitForCatalog(storeId: string, productId: string, available: num
   return last;
 }
 
+async function notificationsFor(orderId: string): Promise<any[]> {
+  const { rows } = await db!.query('SELECT * FROM workers.notifications WHERE order_id = $1 ORDER BY id', [orderId]);
+  return rows;
+}
+
 // Marks an already sent outbox row as unsent, which is exactly what a relay crash between
 // "send" and "mark sent" leaves behind: the relay sends it again, with the same event id.
 async function resend(schema: 'inventory' | 'checkout', outboxId: string): Promise<void> {
@@ -126,4 +131,46 @@ test('P6 replay: wipe the catalog in Redis, replay inventory.events, and it matc
   console.log(`  [P6] replay took ${Date.now() - started} ms: ${out.trim().split('\n').pop()}`);
   await waitForCatalog(store, a, 1);
   await waitForCatalog(store, b, 9);
+});
+
+test('N1 a confirmed order gets exactly one "confirmed" notification', { skip: NEEDS_DB }, async () => {
+  const store = newId('n1'), product = newId('p');
+  const [user] = await evalSetup(store, product, 1, 1);
+  const r = await reserve(user.token, store, product, 1);
+  const c = await checkout(user.token, r.body.reservation_id);
+  await waitForOrderStatus(user.token, c.body.id, 'CONFIRMED', 10_000);
+  await waitFor('a notification is written', async () => (await notificationsFor(c.body.id)).length > 0);
+  const rows = await notificationsFor(c.body.id);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, 'confirmed');
+  assert.equal(rows[0].user_id, user.id);
+  assert.ok(rows[0].correlation_id, 'the correlation id follows the purchase into the notification');
+});
+
+test('N2 a cancelled order gets one "cancelled" notification with the reason', { skip: NEEDS_DB }, async () => {
+  const { user, order } = await newOrder('n2'); // a store the payment mock skips
+  assert.equal((await sendWebhook(paymentEvent(order.id, 'payment.failed'))).status, 200);
+  await waitForOrderStatus(user.token, order.id, 'CANCELLED');
+  await waitFor('a notification is written', async () => (await notificationsFor(order.id)).length > 0);
+  const rows = await notificationsFor(order.id);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, 'cancelled');
+  assert.match(rows[0].message, /payment_failed/);
+});
+
+test('N3 the same order.confirmed delivered twice still gives one notification', { skip: NEEDS_DB }, async () => {
+  const store = newId('n3'), product = newId('p');
+  const [user] = await evalSetup(store, product, 1, 1);
+  const r = await reserve(user.token, store, product, 1);
+  const c = await checkout(user.token, r.body.reservation_id);
+  await waitForOrderStatus(user.token, c.body.id, 'CONFIRMED', 10_000);
+  await waitFor('a notification is written', async () => (await notificationsFor(c.body.id)).length === 1);
+
+  const { rows: [ev] } = await db!.query(
+    `SELECT id, event_id FROM checkout.outbox WHERE type = 'order.confirmed' AND data->>'order_id' = $1`, [c.body.id]);
+  await resend('checkout', ev.id);
+  // Prove the worker received it a second time, then that it wrote nothing new.
+  await waitFor('the worker sees the repeat', async () =>
+    compose('logs', 'notifier').split('\n').some((l) => l.includes(ev.event_id) && l.includes('duplicate')), 10_000);
+  assert.equal((await notificationsFor(c.body.id)).length, 1);
 });
