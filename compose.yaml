@@ -89,11 +89,14 @@ services:
       retries: 30
     restart: unless-stopped
 
-  # Read model and (later) rate limits. Private: no published port. No saving to disk:
-  # the catalog can always be rebuilt from inventory.events by replay.
+  # Catalog read model, rate limits, sold-out flags and waiting rooms. Private: no
+  # published port. Saved to disk every second (append-only file), so a restart does not
+  # empty the catalog; replay can still rebuild it from inventory.events.
   redis:
     image: redis:8.12-alpine
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    command: ["redis-server", "--save", "", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -218,5 +221,6 @@ services:
 volumes:
   pgdata:
   redpanda_data:
+  redis_data:
   caddy_data:
   caddy_config:
