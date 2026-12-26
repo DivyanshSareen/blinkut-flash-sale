@@ -89,6 +89,39 @@ services:
       retries: 30
     restart: unless-stopped
 
+  # Read model and (later) rate limits. Private: no published port. No saving to disk:
+  # the catalog can always be rebuilt from inventory.events by replay.
+  redis:
+    image: redis:8.12-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # GET /api/stores/:storeId/products from Redis, kept up to date from inventory.events.
+  catalog:
+    build:
+      context: ./services
+      dockerfile: catalog/Dockerfile
+    environment:
+      PORT: "3000"
+      REDIS_URL: redis://redis:6379
+      KAFKA_BROKERS: redpanda:9092
+    depends_on:
+      redis:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   # One outbox relay per schema, from the same code. Each needs its service's tables,
   # so it waits for that service to be healthy (the service creates them at start).
   inventory-relay:
@@ -157,6 +190,8 @@ services:
       inventory:
         condition: service_healthy
       checkout:
+        condition: service_healthy
+      catalog:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/config/"]
