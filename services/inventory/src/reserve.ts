@@ -6,7 +6,7 @@ import { pool } from './db.ts';
 import { config } from './config.ts';
 import { userFromRequest } from '../../shared/auth.ts';
 import { asObject, correlationId, isId, isIntInRange } from '../../shared/validate.ts';
-import { redisChecks, setSoldOut } from './guard.ts';
+import { redisChecks, setSoldOut, acquireWriteSlot, releaseWriteSlot } from './guard.ts';
 
 // The statement from DESIGN.md, with explicit types on every parameter.
 // One statement takes the stock, records the reservation and writes the event:
@@ -52,15 +52,22 @@ export function registerReserveRoutes(app: FastifyInstance): void {
       return reply.code(verdict.status).send(verdict.body);
     }
 
-    // 5. The one statement that decides.
-    const reservationId = randomUUID();
-    const result = await pool.query(RESERVE_SQL, [reservationId, userId, store, product, qty, correlationId(req)]);
-    if (result.rowCount === 0) {
-      // Not enough stock. With qty 1 that means none at all: keep the flag fresh.
-      if (qty === 1) setSoldOut(store, product);
-      return reply.code(409).send({ error: 'sold_out' });
+    // 5. Write cap, then the one statement that decides.
+    if (!(await acquireWriteSlot())) {
+      return reply.code(429).header('retry-after', '1').send({ error: 'busy' });
     }
-    if (result.rows[0].available === 0) setSoldOut(store, product); // this took the last unit
-    return reply.code(201).send({ reservation_id: reservationId });
+    try {
+      const reservationId = randomUUID();
+      const result = await pool.query(RESERVE_SQL, [reservationId, userId, store, product, qty, correlationId(req)]);
+      if (result.rowCount === 0) {
+        // Not enough stock. With qty 1 that means none at all: keep the flag fresh.
+        if (qty === 1) setSoldOut(store, product);
+        return reply.code(409).send({ error: 'sold_out' });
+      }
+      if (result.rows[0].available === 0) setSoldOut(store, product); // this took the last unit
+      return reply.code(201).send({ reservation_id: reservationId });
+    } finally {
+      releaseWriteSlot();
+    }
   });
 }

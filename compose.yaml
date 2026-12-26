@@ -32,12 +32,15 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       SERVICE_TOKEN: ${SERVICE_TOKEN:?set SERVICE_TOKEN in .env}
       EVAL_MODE: ${EVAL_MODE:-false}
-      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+      DB_POOL_SIZE: ${INVENTORY_DB_POOL_SIZE:-50}
       REDIS_URL: redis://redis:6379
       # Spike protection; the defaults are DESIGN.md's starting values.
       RATE_LIMIT_PER_SEC: ${RATE_LIMIT_PER_SEC:-10}
       WAITING_ROOM_BURST: ${WAITING_ROOM_BURST:-1000}
       WAITING_ROOM_RATE: ${WAITING_ROOM_RATE:-200}
+      WRITE_CAP: ${WRITE_CAP:-40}
+      WRITE_QUEUE: ${WRITE_QUEUE:-1000}
+      WRITE_WAIT_MS: ${WRITE_WAIT_MS:-2000}
     depends_on:
       postgres:
         condition: service_healthy

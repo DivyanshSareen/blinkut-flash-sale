@@ -3,7 +3,7 @@
 // stock; Postgres alone does. They only say "not now" (429) or "sold out" early (409).
 //
 // Checks 1-3 use Redis. If Redis is down or slow they are skipped and reserve goes on to
-// Postgres, which is always there.
+// the write cap and Postgres, which are always there.
 
 import { config } from './config.ts';
 import { connectRedis, withTimeout } from '../../shared/redis.ts';
@@ -67,7 +67,7 @@ export type Verdict =
   | { ok: false; status: 409 | 429; retryAfter?: number; body: Record<string, unknown> };
 
 // Runs checks 1-3 in order. Any Redis failure skips the rest: better to let a request
-// through to Postgres than to refuse it because a helper is down.
+// through to the write cap than to refuse it because a helper is down.
 export async function redisChecks(userId: string, store: string, product: string): Promise<Verdict> {
   if (!redis.isReady) return { ok: true };
   try {
@@ -115,3 +115,36 @@ export async function resetProductGuards(store: string, product: string): Promis
     .catch(() => {});
 }
 
+// 4. Write cap: at most WRITE_CAP reserve statements run at once in this process. Up to
+//    WRITE_QUEUE more wait their turn, each for at most WRITE_WAIT_MS; beyond that the
+//    caller gets 429. This keeps a spike from piling thousands of requests onto Postgres.
+let running = 0;
+const waiting: Array<{ go: (ok: boolean) => void; timer: NodeJS.Timeout }> = [];
+
+export function acquireWriteSlot(): Promise<boolean> {
+  if (running < config.writeCap) {
+    running++;
+    return Promise.resolve(true);
+  }
+  if (waiting.length >= config.writeQueue) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const entry = {
+      go: resolve,
+      timer: setTimeout(() => {
+        waiting.splice(waiting.indexOf(entry), 1);
+        resolve(false); // waited too long: 429
+      }, config.writeWaitMs),
+    };
+    waiting.push(entry);
+  });
+}
+
+export function releaseWriteSlot(): void {
+  const next = waiting.shift();
+  if (next) {
+    clearTimeout(next.timer);
+    next.go(true); // the slot passes straight to the next in line; running stays the same
+  } else {
+    running--;
+  }
+}

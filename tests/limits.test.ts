@@ -1,7 +1,7 @@
 // Spike protection tests (M5): the checks reserve runs before Postgres, in DESIGN.md's
-// order: rate limit, sold-out flag, waiting room. And with Redis down, reserve
-// still never oversells. L1-L4 also run against the live link; L6 restarts
-// containers, so it needs the local stack.
+// order: rate limit, sold-out flag, waiting room, write cap. And with Redis down, reserve
+// still never oversells. L1-L4 also run against the live link; L5 and L6 restart
+// containers, so they need the local stack.
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -106,6 +106,30 @@ test('L4 waiting room: 1,500 users at once on one product, ~1,000 pass, the rest
     const l = (await ledger(store, product))!;
     assert.equal(l.reserved, 1500);
     assert.deepEqual(ledgerProblems(l), []);
+  }
+});
+
+test('L5 a very low write cap with clients that retry on 429: still exactly 100 of 500 win', { skip: NEEDS_DB }, async () => {
+  // Keep however many inventory copies are running: a plain `up` would scale back to one.
+  const copies = String(compose(['ps', '-q', 'inventory']).trim().split('\n').filter(Boolean).length);
+  compose(['up', '-d', '--wait', '--no-deps', '--scale', `inventory=${copies}`, 'inventory'], { WRITE_CAP: '2', WRITE_QUEUE: '10' });
+  try {
+    await sleep(1500); // Caddy looks inventory up again every second
+    const store = newId('l5'), product = newId('p');
+    const users = await evalSetup(store, product, 100, 500);
+    const started = Date.now();
+    const results = await Promise.all(users.map((u) => reserveRetrying(u, store, product)));
+    const finals = countStatuses(results.map((x) => x.last));
+    const shed = results.filter((x) => x.saw429).length;
+    console.log(`  [L5] write cap 2, queue 10: ${shed} users were told 429 at least once; final ${JSON.stringify(finals)} in ${Date.now() - started} ms`);
+    assert.ok(shed > 0, 'the cap really shed load');
+    assert.deepEqual(finals, { 201: 100, 409: 400 });
+    const l = (await ledger(store, product))!;
+    assert.deepEqual({ available: l.available, reserved: l.reserved }, { available: 0, reserved: 100 });
+    assert.deepEqual(ledgerProblems(l), []);
+  } finally {
+    compose(['up', '-d', '--wait', '--no-deps', '--scale', `inventory=${copies}`, 'inventory']); // back to the defaults
+    await sleep(1500);
   }
 });
 
