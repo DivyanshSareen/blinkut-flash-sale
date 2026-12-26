@@ -5,7 +5,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   db, evalSetup, newId, reserve, storm, countStatuses, printSummary, watchLedger,
-  ledger, ledgerProblems, expireHolds, countByStatus, waitFor, stormInWaves, NEEDS_DB, type Result,
+  ledger, ledgerProblems, expireHolds, countByStatus, waitFor, stormInWaves, reserveRetrying, NEEDS_DB, type Result,
 } from './helpers.ts';
 
 after(() => db?.end());
@@ -143,9 +143,11 @@ test('R4b sweeper returns 2,000 overdue holds on 2 products (long enough for two
   const pa = newId('pa'), pb = newId('pb');
   const ua = await evalSetup(store, pa, 1000, 1000);
   const ub = await evalSetup(store, pb, 1000, 1000);
+  // Setup only: this test is about the sweeper, so a client that retries on 429 (as a real
+  // one would) makes sure every user gets a hold even if spike protection sheds some at first.
   for (const [p, users] of [[pa, ua], [pb, ub]] as const) {
-    const run = await storm(users.map((u) => () => reserve(u.token, store, p, 1)));
-    assert.deepEqual(countStatuses(run.results), { 201: 1000 }, `holds on ${p}`);
+    const results = await Promise.all(users.map((u) => reserveRetrying(u, store, p)));
+    assert.deepEqual(countStatuses(results.map((x) => x.last)), { 201: 1000 }, `holds on ${p}`);
   }
 
   const stopA = watchLedger(store, pa), stopB = watchLedger(store, pb);

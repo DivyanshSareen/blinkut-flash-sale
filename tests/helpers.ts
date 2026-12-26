@@ -85,6 +85,18 @@ export function reserve(token: string, storeId: string, productId: string, qty: 
 
 // ---------- Checkout and payment webhooks ----------
 
+// A client that does what a 429 asks: wait Retry-After seconds, then try again.
+export async function reserveRetrying(user: User, store: string, product: string, maxTries = 30): Promise<{ last: Result; tries: number; saw429: boolean }> {
+  let saw429 = false;
+  for (let tries = 1; ; tries++) {
+    const last = await reserve(user.token, store, product, 1);
+    if (last.status !== 429 || tries >= maxTries) return { last, tries, saw429 };
+    saw429 = true;
+    const wait = Number(last.headers?.get('retry-after') ?? 1);
+    await sleep(wait * 1000 + Math.random() * 200);
+  }
+}
+
 export const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET ?? 'whsec_aiopen_r2_test';
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
