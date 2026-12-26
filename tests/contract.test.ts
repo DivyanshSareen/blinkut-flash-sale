@@ -2,11 +2,20 @@
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import {
-  api, db, evalSetup, newId, reserve, signJwt, ledger, countByStatus, NEEDS_DB,
+  api, db, evalSetup, newId, reserve, signJwt, ledger, countByStatus, waitFor, NEEDS_DB,
 } from './helpers.ts';
 
 after(() => db?.end());
+
+// C12 and C13 stop inventory, so they need the local stack and Docker.
+const COMPOSE_DIR = new URL('..', import.meta.url);
+function compose(...args: string[]): string {
+  return execFileSync('docker', ['compose', ...args], { cwd: COMPOSE_DIR, encoding: 'utf8' });
+}
+const composeAsync = promisify(execFile);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -193,4 +202,38 @@ test('C11 /internal routes are blocked at the gateway', async () => {
     const res = await api(method, path, method === 'POST' ? { body: {} } : {});
     assert.equal(res.status, 403, `${method} ${path}: expected 403, got ${res.status}`);
   }
+});
+
+test('C12 reserve while inventory is down: the gateway waits, then answers 503 with Retry-After', async () => {
+  const store = newId('c12'), product = newId('p');
+  const [user] = await evalSetup(store, product, 5, 1);
+  compose('stop', 'inventory');
+  let res;
+  try {
+    res = await reserve(user.token, store, product, 1);
+  } finally {
+    compose('start', 'inventory'); // keeps however many copies were running
+    await waitFor('inventory healthy again', async () => (await api('GET', '/health')).status === 200, 30_000);
+  }
+  console.log(`  [C12] ${res.status} after ${Math.round(res.ms)} ms, Retry-After ${res.headers?.get('retry-after')}`);
+  assert.equal(res.status, 503);
+  assert.ok(Number(res.headers!.get('retry-after')) >= 1, 'Retry-After tells the client when to try again');
+  assert.equal(res.body.error, 'service_unavailable', 'JSON like every other error');
+  assert.ok(res.ms >= 9000, `it waited for a replica before giving up (${Math.round(res.ms)} ms)`);
+});
+
+test('C13 reserve during an inventory restart: the gateway waits for it and the reserve goes through', { skip: NEEDS_DB }, async () => {
+  const store = newId('c13'), product = newId('p');
+  const [user] = await evalSetup(store, product, 5, 1);
+  compose('stop', 'inventory');
+  const pending = reserve(user.token, store, product, 1); // sent while no replica is up
+  const restarted = Date.now();
+  await composeAsync('docker', ['compose', 'start', 'inventory'], { cwd: COMPOSE_DIR });
+  const res = await pending;
+  console.log(`  [C13] ${res.status} after ${Math.round(res.ms)} ms; compose start took ${Date.now() - restarted} ms`);
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  assert.ok(res.body.reservation_id);
+  const l = (await ledger(store, product))!;
+  assert.equal(l.available, 4, 'exactly one unit taken');
+  assert.equal(l.held, 1, 'and held once');
 });
