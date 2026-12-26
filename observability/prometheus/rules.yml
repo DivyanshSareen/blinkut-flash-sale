@@ -1,0 +1,15 @@
+groups:
+  - name: blinkut
+    rules:
+      # Consumer lag per group and topic: events written but not yet read.
+      # For each partition: the topic's latest offset minus the group's committed offset
+      # (Redpanda commits "the next offset to read", so a caught-up group has lag 0).
+      - record: blinkut:consumer_lag
+        expr: |
+          label_replace(label_replace(
+            sum by (redpanda_group, redpanda_topic) (
+                max by (redpanda_topic, redpanda_partition) (redpanda_kafka_max_offset{redpanda_namespace="kafka"})
+              - on (redpanda_topic, redpanda_partition) group_right
+                max by (redpanda_group, redpanda_topic, redpanda_partition) (redpanda_kafka_consumer_group_committed_offset)
+            ),
+          "group", "$1", "redpanda_group", "(.*)"), "topic", "$1", "redpanda_topic", "(.*)")

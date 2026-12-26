@@ -1,0 +1,61 @@
+// Grafana Alloy: reads every container's output and sends it to Loki.
+// It reaches Docker only through docker-proxy, which allows reads of the container list
+// and container logs, nothing else.
+
+discovery.docker "containers" {
+  host             = "tcp://docker-proxy:2375"
+  refresh_interval = "5s" // a restarted container's logs are picked up within 5 s, not the default 60
+}
+
+// Rules applied to each container before its logs are read.
+discovery.relabel "containers" {
+  targets = []
+
+  // Only this project's containers.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = "blinkut"
+    action        = "keep"
+  }
+  // Not the monitoring containers themselves.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "loki|alloy|prometheus|grafana|docker-proxy"
+    action        = "drop"
+  }
+  // Labels: service (the Compose name, e.g. inventory) and container (e.g. blinkut-inventory-2).
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "tcp://docker-proxy:2375"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.process.levels.receiver]
+}
+
+// Our services log JSON: copy its level into a label, so "show me the errors" is cheap.
+// Lines that are not JSON (Postgres, Redpanda) pass through unchanged, without a level.
+loki.process "levels" {
+  stage.json {
+    expressions = { level = "level" }
+  }
+  stage.labels {
+    values = { level = "" }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -1,0 +1,9 @@
+# Loads the dashboard from a file at start. It can't be changed or deleted in the UI.
+apiVersion: 1
+providers:
+  - name: blinkut
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

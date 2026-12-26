@@ -56,6 +56,11 @@
 	handle /api/payments/* {
 		import checkout
 	}
+	# The public, read-only dashboard. Grafana itself serves from the /grafana sub-path.
+	handle /grafana* {
+		reverse_proxy grafana:3000
+	}
+
 	# Restock suggestions, before the catalog's /api/stores/* rule. One worker, no replicas.
 	handle /api/stores/*/restock {
 		reverse_proxy restock:3000
