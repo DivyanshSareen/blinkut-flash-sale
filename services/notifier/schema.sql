@@ -4,7 +4,8 @@
 CREATE SCHEMA IF NOT EXISTS workers;
 
 -- Events a consumer has already handled, so a repeat is recognised and skipped.
--- Keyed by consumer too, because several workers read the same events.
+-- Keyed by consumer too, because several workers read the same events. The restock worker
+-- creates the same table (restock/schema.sql) if it starts first.
 CREATE TABLE IF NOT EXISTS workers.processed_events (
   consumer     text        NOT NULL,
   event_id     uuid        NOT NULL,
