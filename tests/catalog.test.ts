@@ -109,3 +109,21 @@ test('P5 catalog down during a burst of 500 reserves: it catches up and matches 
   console.log(`  [P5] catalog caught up ${Date.now() - started} ms after it restarted`);
   assert.equal((await ledger(store, product))!.available, 0);
 });
+
+test('P6 replay: wipe the catalog in Redis, replay inventory.events, and it matches Postgres again', { skip: NEEDS_DB }, async () => {
+  const store = newId('p6'), a = newId('pa'), b = newId('pb');
+  const users = await evalSetup(store, a, 4, 1);
+  await evalSetup(store, b, 9, 1);
+  assert.equal((await reserve(users[0].token, store, a, 3)).status, 201);
+  await waitForCatalog(store, a, 1);
+
+  compose('exec', '-T', 'redis', 'redis-cli', 'DEL', `catalog:store:${store}`, `catalog:product:${store}:${a}`, `catalog:product:${store}:${b}`);
+  await sleep(1500);
+  assert.deepEqual((await products(store)).body, [], 'wiped');
+
+  const started = Date.now();
+  const out = compose('run', '--rm', '-T', 'catalog', 'node', 'catalog/src/replay.ts');
+  console.log(`  [P6] replay took ${Date.now() - started} ms: ${out.trim().split('\n').pop()}`);
+  await waitForCatalog(store, a, 1);
+  await waitForCatalog(store, b, 9);
+});

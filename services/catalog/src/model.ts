@@ -63,3 +63,12 @@ export async function readStore(redis: Redis, store: string): Promise<Product[]>
   return items.sort((a, b) => (a.product_id < b.product_id ? -1 : a.product_id > b.product_id ? 1 : 0));
 }
 
+// Deletes every catalog key, for a replay. SCAN walks the keys in small steps instead of
+// blocking Redis the way KEYS would.
+export async function wipeCatalog(redis: Redis): Promise<number> {
+  let deleted = 0;
+  for await (const keys of redis.scanIterator({ MATCH: 'catalog:*', COUNT: 500 })) {
+    if (keys.length) deleted += await redis.del(keys);
+  }
+  return deleted;
+}
