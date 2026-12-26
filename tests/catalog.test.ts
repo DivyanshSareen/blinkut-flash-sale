@@ -70,9 +70,15 @@ test('P2 the catalog follows reserves, and lists every product of the store', as
   const users = await evalSetup(store, a, 5, 3);
   await evalSetup(store, b, 2, 1);
   for (const u of users) assert.equal((await reserve(u.token, store, a, 1)).status, 201);
-  await waitForCatalog(store, a, 2);
-  const res = await products(store);
-  assert.deepEqual(res.body.map((p: any) => [p.product_id, p.available]).sort(), [[a, 2], [b, 2]].sort());
+  // Each catalog copy keeps its own 1-second cache, so with two copies one read can be fresh
+  // and the next a little older. The promise is "up to date within about a second": wait for it.
+  const want = JSON.stringify([[a, 2], [b, 2]].sort());
+  let seen: any;
+  await waitFor('the catalog lists both products with their stock', async () => {
+    const res = await products(store);
+    seen = Array.isArray(res.body) ? res.body.map((p: any) => [p.product_id, p.available]).sort() : res.body;
+    return JSON.stringify(seen) === want;
+  }).catch((err) => { throw new Error(`${err.message}; last: ${JSON.stringify(seen)}`); });
   if (db) assert.equal((await ledger(store, a))!.available, 2, 'and it matches Postgres');
 });
 
