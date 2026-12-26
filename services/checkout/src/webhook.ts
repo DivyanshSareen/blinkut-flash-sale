@@ -76,6 +76,9 @@ export async function registerWebhookRoutes(app: FastifyInstance): Promise<void>
           ? await pool.query<Order>('SELECT * FROM orders WHERE reservation_id = $1', [event.reservationId])
           : { rows: [] as Order[] };
       if (!found) return reply.code(404).send({ error: 'order_not_found' });
+      // From here on, log under the order's own correlation ID: the provider doesn't know it.
+      const log = req.server.log.child({ correlation_id: found.correlation_id, order_id: found.id });
+      log.info({ outcome: event.outcome, event_id: event.eventId }, 'payment webhook received');
 
       // Amount check. Checkout sets the amount itself (price from Postgres, in payment.requested)
       // and the client never sends one, so a provider's signed success should always match.
@@ -83,7 +86,7 @@ export async function registerWebhookRoutes(app: FastifyInstance): Promise<void>
       // not recorded, so a corrected one is still accepted; with none, the 120 s timeout cancels.
       // No amount field at all: the signed success is trusted.
       if (event.outcome === 'success' && event.amount !== undefined && event.amount !== found.amount) {
-        req.log.warn({ order_id: found.id, expected: found.amount, got: event.amount }, 'webhook amount mismatch');
+        log.warn({ expected: found.amount, got: event.amount }, 'webhook amount mismatch');
         return reply.code(400).send({ error: 'amount_mismatch' });
       }
 
@@ -111,6 +114,7 @@ export async function registerWebhookRoutes(app: FastifyInstance): Promise<void>
               correlationId: found.correlation_id,
               data: { order_id: found.id, amount: found.amount, reason: 'paid_after_cancel' },
             });
+            return { next: 'refunded' as const };
           }
           return { next: 'none' as const };
         }
@@ -130,8 +134,13 @@ export async function registerWebhookRoutes(app: FastifyInstance): Promise<void>
 
       // Step 5, after the commit. If inventory is down this leaves the order PAID or
       // CANCELLED-unreleased, and the recovery loop finishes it.
-      if (result.next === 'finish') await finishPaidOrder(result.order, req.log);
-      if (result.next === 'release') await releaseCancelledOrder(result.order, req.log);
+      // Logged after the commit, so a line never claims more than happened.
+      if (result.next === 'refunded') log.warn('paid after cancel, refund requested');
+      if (result.next === 'finish') await finishPaidOrder(result.order, log);
+      if (result.next === 'release') {
+        log.info({ reason: 'payment_failed' }, 'order cancelled');
+        await releaseCancelledOrder(result.order, log);
+      }
       return reply.send({ received: true });
     });
   });

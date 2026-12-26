@@ -91,6 +91,7 @@ export function registerInternalRoutes(app: FastifyInstance): void {
       );
       // No row: unknown, someone else's, expired, or no longer HELD or PAYING.
       if (rows.length === 0) return reply.code(409).send({ error: 'reservation_unavailable' });
+      req.log.info({ reservation_id: req.params.id, order_id: body.order_id }, 'hold moved to paying');
       return reply.send(rows[0]);
     });
 
@@ -102,7 +103,10 @@ export function registerInternalRoutes(app: FastifyInstance): void {
         () => pool.query(CONFIRM_SQL, [req.params.id, body.order_id]),
         deadlockLogger(req.log, 'confirm'),
       );
-      if (result.rowCount === 1) return reply.send({ status: 'CONFIRMED' });
+      if (result.rowCount === 1) {
+        req.log.info({ reservation_id: req.params.id, order_id: body.order_id }, 'reservation confirmed');
+        return reply.send({ status: 'CONFIRMED' });
+      }
 
       const state = await currentState(req.params.id);
       if (!state) return reply.code(404).send({ error: 'not_found' });
@@ -122,6 +126,7 @@ export function registerInternalRoutes(app: FastifyInstance): void {
       );
       if (result.rowCount === 1) {
         clearSoldOut(result.rows[0].store_id, result.rows[0].product_id); // stock came back
+        req.log.info({ reservation_id: req.params.id, order_id: body.order_id }, 'reservation released');
         return reply.send({ status: 'RELEASED' });
       }
 

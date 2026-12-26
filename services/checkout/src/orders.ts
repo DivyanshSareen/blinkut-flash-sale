@@ -31,6 +31,12 @@ export function orderJson(o: Order) {
   };
 }
 
+// The functions below take a logger that already carries the order's correlation_id and
+// order_id (see orderLog), so every line about an order can be found by either.
+export function orderLog(log: FastifyBaseLogger, order: Order): FastifyBaseLogger {
+  return log.child({ correlation_id: order.correlation_id, order_id: order.id });
+}
+
 // Saga steps 6 and 7 for a PAID order: ask inventory to confirm, then mark it CONFIRMED.
 // If inventory cannot be reached, the order stays PAID and the recovery loop tries again.
 export async function finishPaidOrder(order: Order, log: FastifyBaseLogger): Promise<void> {
@@ -38,7 +44,7 @@ export async function finishPaidOrder(order: Order, log: FastifyBaseLogger): Pro
   if (!answer) return;
 
   if (answer.status === 200) {
-    await withTransaction(async (client) => {
+    const confirmed = await withTransaction(async (client) => {
       const res = await client.query(
         `UPDATE orders SET status = 'CONFIRMED', updated_at = now() WHERE id = $1 AND status = 'PAID'`, [order.id]);
       if (res.rowCount === 1) {
@@ -48,11 +54,13 @@ export async function finishPaidOrder(order: Order, log: FastifyBaseLogger): Pro
           data: { order_id: order.id, user_id: order.user_id, store_id: order.store_id, product_id: order.product_id, qty: order.qty },
         });
       }
+      return res.rowCount === 1;
     });
+    if (confirmed) log.info('order confirmed'); // after the commit, so the line never claims more than happened
   } else if (answer.status === 409) {
     // Paid, but the hold expired (or was released) first: refund, never confirm.
     // Inventory already has the units back, so there is nothing left to release.
-    await withTransaction(async (client) => {
+    const refunded = await withTransaction(async (client) => {
       const res = await client.query(
         `UPDATE orders SET status = 'REFUNDED', cancel_reason = 'hold_expired', released_at = now(), updated_at = now()
           WHERE id = $1 AND status = 'PAID'`, [order.id]);
@@ -67,9 +75,11 @@ export async function finishPaidOrder(order: Order, log: FastifyBaseLogger): Pro
           data: { order_id: order.id, user_id: order.user_id, reason: 'hold_expired' },
         });
       }
+      return res.rowCount === 1;
     });
+    if (refunded) log.warn('hold expired before confirm, refund requested');
   } else {
-    log.warn({ order_id: order.id, status: answer.status, body: answer.body }, 'unexpected answer to confirm');
+    log.warn({ status: answer.status, body: answer.body }, 'unexpected answer to confirm');
   }
 }
 
@@ -101,9 +111,10 @@ export async function releaseCancelledOrder(order: Order, log: FastifyBaseLogger
   const answer = await releaseReservation(order.reservation_id, order.id, order.correlation_id);
   if (!answer) return; // inventory unreachable: the recovery loop tries again
   if (![200, 404, 409].includes(answer.status)) {
-    log.warn({ order_id: order.id, status: answer.status, body: answer.body }, 'release refused, will retry');
+    log.warn({ status: answer.status, body: answer.body }, 'release refused, will retry');
     return;
   }
-  if (answer.status !== 200) log.warn({ order_id: order.id, status: answer.status, body: answer.body }, 'unexpected answer to release');
+  if (answer.status !== 200) log.warn({ status: answer.status, body: answer.body }, 'unexpected answer to release');
+  else log.info('hold released');
   await pool.query('UPDATE orders SET released_at = now() WHERE id = $1 AND released_at IS NULL', [order.id]);
 }

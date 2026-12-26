@@ -1,6 +1,7 @@
 // Entry point of the checkout service.
 
 import Fastify from 'fastify';
+import { fastifyOptions, observe, dbGauge } from '../../shared/observability.ts';
 import { hostname } from 'node:os';
 import { config } from './config.ts';
 import { pool, applySchema } from './db.ts';
@@ -8,7 +9,8 @@ import { registerCheckoutRoutes } from './checkout.ts';
 import { registerWebhookRoutes } from './webhook.ts';
 import { startRecovery } from './recovery.ts';
 
-const app = Fastify({ logger: true, disableRequestLogging: true });
+const app = Fastify(fastifyOptions());
+observe(app); // logs, correlation IDs and /metrics; before any route
 
 const instance = hostname();
 app.addHook('onSend', async (_req, reply) => {
@@ -24,6 +26,9 @@ app.get('/health', async (_req, reply) => {
   }
 });
 
+dbGauge('blinkut_outbox_unsent', 'Outbox rows not yet accepted by Redpanda',
+  async () => (await pool.query('SELECT count(*)::int AS n FROM outbox WHERE sent_at IS NULL')).rows[0].n,
+  { schema: 'checkout' });
 registerCheckoutRoutes(app);
 await registerWebhookRoutes(app);
 

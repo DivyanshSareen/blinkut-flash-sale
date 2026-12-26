@@ -29,7 +29,8 @@ function fractionOf(orderId: string): number {
   return createHash('sha256').update(orderId).digest().readUInt32BE(0) / 2 ** 32;
 }
 
-async function sendWebhook(orderId: string, amount: number): Promise<void> {
+async function sendWebhook(orderId: string, amount: number, correlationId: string | null): Promise<void> {
+  const ids = { order_id: orderId, correlation_id: correlationId }; // on every log line, for tracing
   const type = fractionOf(orderId) < failureRate ? 'payment.failed' : 'payment.succeeded';
   const raw = JSON.stringify({ event_id: `mock-${orderId}`, type, order_id: orderId, amount });
 
@@ -46,16 +47,16 @@ async function sendWebhook(orderId: string, amount: number): Promise<void> {
         signal: AbortSignal.timeout(5000),
       });
       if (res.status < 500) {
-        log(res.ok ? 'info' : 'warn', 'webhook sent', { order_id: orderId, type, status: res.status });
+        log(res.ok ? 'info' : 'warn', 'webhook sent', { ...ids, type, status: res.status });
         return;
       }
-      log('warn', 'webhook got a 5xx', { order_id: orderId, status: res.status, attempt });
+      log('warn', 'webhook got a 5xx', { ...ids, status: res.status, attempt });
     } catch (err) {
-      log('warn', 'webhook failed', { order_id: orderId, err: String(err), attempt });
+      log('warn', 'webhook failed', { ...ids, err: String(err), attempt });
     }
     if (waitMs) await sleep(waitMs);
   }
-  log('error', 'webhook gave up', { order_id: orderId });
+  log('error', 'webhook gave up', ids);
 }
 
 const kafka = createKafka(required('KAFKA_BROKERS'), 'payment-mock');
@@ -70,15 +71,15 @@ await consumer.run({
     if (event.type === 'payment.requested') {
       const { order_id: orderId, amount, store_id: storeId } = event.data;
       if (skipPrefix && typeof storeId === 'string' && storeId.startsWith(skipPrefix)) {
-        log('info', 'skipped (no-pay test store)', { order_id: orderId });
+        log('info', 'skipped (no-pay test store)', { order_id: orderId, correlation_id: event.correlation_id });
         return;
       }
       // Not awaited: each payment waits on its own, so one slow webhook never holds up the
       // rest. The cost: if this process dies inside the delay, that payment is lost and
       // checkout's timeout cancels the order, as it would for a provider that never answers.
-      setTimeout(() => void sendWebhook(orderId, amount), delayMs);
+      setTimeout(() => void sendWebhook(orderId, amount, event.correlation_id), delayMs);
     } else if (event.type === 'payment.refund_requested') {
-      log('info', 'refunded', { order_id: event.data.order_id, amount: event.data.amount, reason: event.data.reason });
+      log('info', 'refunded', { order_id: event.data.order_id, correlation_id: event.correlation_id, amount: event.data.amount, reason: event.data.reason });
     }
   },
 });

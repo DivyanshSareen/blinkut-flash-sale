@@ -4,7 +4,7 @@
 
 import type { FastifyBaseLogger } from 'fastify';
 import { pool } from './db.ts';
-import { cancelUnpaidOrder, finishPaidOrder, releaseCancelledOrder, type Order } from './orders.ts';
+import { cancelUnpaidOrder, finishPaidOrder, releaseCancelledOrder, orderLog, type Order } from './orders.ts';
 
 const BATCH = 100; // at most this many orders per step per tick
 
@@ -14,18 +14,21 @@ async function recoverOnce(log: FastifyBaseLogger): Promise<void> {
   const paid = await pool.query<Order>(
     `SELECT * FROM orders WHERE status = 'PAID' AND updated_at < now() - interval '2 seconds'
       ORDER BY updated_at LIMIT ${BATCH}`);
-  for (const order of paid.rows) await finishPaidOrder(order, log);
+  for (const order of paid.rows) await finishPaidOrder(order, orderLog(log, order));
 
   // 2. No payment answer in 120 s: cancel. Inventory gets the hold back in step 3.
   const stale = await pool.query<{ id: string }>(
     `SELECT id FROM orders WHERE status = 'PENDING_PAYMENT' AND created_at < now() - interval '120 seconds'
       ORDER BY created_at LIMIT ${BATCH}`);
-  for (const { id } of stale.rows) await cancelUnpaidOrder(id, 'payment_timeout');
+  for (const { id } of stale.rows) {
+    const cancelled = await cancelUnpaidOrder(id, 'payment_timeout');
+    if (cancelled) orderLog(log, cancelled).info({ reason: 'payment_timeout' }, 'order cancelled');
+  }
 
   // 3. Cancelled or refunded, but inventory has not taken the hold back yet.
   const unreleased = await pool.query<Order>(
     `SELECT * FROM orders WHERE status IN ('CANCELLED', 'REFUNDED') AND released_at IS NULL LIMIT ${BATCH}`);
-  for (const order of unreleased.rows) await releaseCancelledOrder(order, log);
+  for (const order of unreleased.rows) await releaseCancelledOrder(order, orderLog(log, order));
 
   const total = paid.rowCount! + stale.rowCount! + unreleased.rowCount!;
   if (total > 0) log.info({ paid: paid.rowCount, timed_out: stale.rowCount, released: unreleased.rowCount }, 'recovery');

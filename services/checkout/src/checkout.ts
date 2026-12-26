@@ -96,6 +96,7 @@ export function registerCheckoutRoutes(app: FastifyInstance): void {
     }
 
     // Step 2
+    req.log.info({ reservation_id: reservationId, order_id: claim.orderId }, 'checkout started');
     const hold = await startPayment(reservationId, claim.orderId, userId, corrId);
     if (!hold) {
       await unlockKey(userId, key);
@@ -110,6 +111,7 @@ export function registerCheckoutRoutes(app: FastifyInstance): void {
     // earlier attempt (with another key) moved the hold to PAYING and lost the reply, it is
     // that attempt's id. ON CONFLICT DO NOTHING covers both unique keys (id and reservation_id)
     // in case that earlier attempt is still running and inserts the same order first.
+    let isNew = false;
     const order = await withTransaction(async (client) => {
       const inserted = await client.query<Order>(
         `INSERT INTO orders (id, user_id, reservation_id, store_id, product_id, qty, amount, status, correlation_id)
@@ -120,6 +122,7 @@ export function registerCheckoutRoutes(app: FastifyInstance): void {
       );
       let created = inserted.rows[0];
       if (created) {
+        isNew = true;
         await insertOutbox(client, {
           topic: 'payments.commands', key: created.id, type: 'payment.requested', correlationId: corrId,
           data: { order_id: created.id, amount: created.amount, store_id: created.store_id },
@@ -134,6 +137,7 @@ export function registerCheckoutRoutes(app: FastifyInstance): void {
       );
       return created;
     });
+    if (isNew) req.log.info({ order_id: order.id, amount: order.amount }, 'order created, payment requested');
     return reply.code(201).send(orderJson(order));
   });
 
