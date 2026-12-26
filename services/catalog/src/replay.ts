@@ -9,14 +9,15 @@
 // Run: docker compose run --rm catalog node catalog/src/replay.ts
 
 import { config } from './config.ts';
-import { connectRedis, applyEvent, wipeCatalog } from './model.ts';
+import { applyEvent, wipeCatalog } from './model.ts';
+import { connectRedis, untilReady } from '../../shared/redis.ts';
 import { createKafka } from '../../shared/kafka.ts';
 import { runConsumer } from '../../shared/consumer.ts';
 import { log, sleep } from '../../shared/log.ts';
 
 const TOPIC = 'inventory.events';
 const redis = connectRedis(config.redisUrl);
-await redis.connect();
+await untilReady(redis);
 const kafka = createKafka(config.kafkaBrokers, 'catalog-replay');
 
 // Where each partition ends right now: the replay is done when it reaches these.

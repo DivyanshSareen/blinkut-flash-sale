@@ -6,16 +6,8 @@
 // Ids are URL-encoded inside keys, so a ":" in an id cannot make two keys collide.
 // Postgres decides stock; this is a copy for reading, and it can be rebuilt by replay.
 
-import { createClient } from 'redis';
 import type { Envelope } from '../../shared/consumer.ts';
-
-export function connectRedis(url: string) {
-  const client = createClient({ url });
-  client.on('error', () => {}); // reconnects on its own; callers see failed commands
-  return client;
-}
-
-export type Redis = ReturnType<typeof connectRedis>;
+import type { Redis } from '../../shared/redis.ts';
 
 const storeKey = (store: string) => `catalog:store:${encodeURIComponent(store)}`;
 const productKey = (store: string, product: string) =>

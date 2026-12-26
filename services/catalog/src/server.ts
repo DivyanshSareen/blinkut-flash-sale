@@ -5,14 +5,14 @@
 import Fastify from 'fastify';
 import { hostname } from 'node:os';
 import { config } from './config.ts';
-import { connectRedis, applyEvent, readStore, type Product } from './model.ts';
+import { applyEvent, readStore, type Product } from './model.ts';
+import { connectRedis, untilReady } from '../../shared/redis.ts';
 import { createKafka, ensureTopics } from '../../shared/kafka.ts';
 import { runConsumer } from '../../shared/consumer.ts';
 import { isId } from '../../shared/validate.ts';
 
 const app = Fastify({ logger: true, disableRequestLogging: true });
 const redis = connectRedis(config.redisUrl);
-await redis.connect();
 
 const instance = hostname();
 app.addHook('onSend', async (_req, reply) => {
@@ -59,7 +59,10 @@ const consumer = await runConsumer({
   groupId: 'catalog',
   topic: 'inventory.events',
   fromBeginning: true, // a brand-new catalog builds itself from the whole history
-  handle: async (event) => { await applyEvent(redis, event); },
+  handle: async (event) => {
+    await untilReady(redis); // Redis down: pause here rather than skip the event
+    await applyEvent(redis, event);
+  },
 });
 
 await app.listen({ host: '0.0.0.0', port: config.port });
