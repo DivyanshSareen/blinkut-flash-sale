@@ -11,6 +11,7 @@ import { config } from './config.ts';
 import { pool, retryOnDeadlock } from './db.ts';
 import { hasServiceToken } from '../../shared/auth.ts';
 import { asObject, isId, isUuid } from '../../shared/validate.ts';
+import { clearSoldOut } from './guard.ts';
 
 // HELD -> PAYING for this order, hold extended to 180 s.
 // Already PAYING (same user): a repeat whose first reply was lost, maybe with a new
@@ -62,7 +63,7 @@ WITH r AS (
                             'available', available, 'reason', 'released')
   FROM s
 )
-SELECT store_id FROM s`;
+SELECT store_id, product_id FROM s`;
 
 async function currentState(id: string): Promise<{ status: string; order_id: string | null } | undefined> {
   const { rows } = await pool.query('SELECT status, order_id FROM reservations WHERE id = $1', [id]);
@@ -119,7 +120,10 @@ export function registerInternalRoutes(app: FastifyInstance): void {
         () => pool.query(RELEASE_SQL, [req.params.id, body.order_id, correlation]),
         deadlockLogger(req.log, 'release'),
       );
-      if (result.rowCount === 1) return reply.send({ status: 'RELEASED' });
+      if (result.rowCount === 1) {
+        clearSoldOut(result.rows[0].store_id, result.rows[0].product_id); // stock came back
+        return reply.send({ status: 'RELEASED' });
+      }
 
       const state = await currentState(req.params.id);
       if (!state) return reply.code(404).send({ error: 'not_found' });

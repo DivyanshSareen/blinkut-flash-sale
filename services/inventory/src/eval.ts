@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { config } from './config.ts';
+import { resetProductGuards } from './guard.ts';
 import { withTransaction, retryOnDeadlock } from './db.ts';
 import { signToken } from '../../shared/auth.ts';
 import { asObject, correlationId, isId, isIntInRange } from '../../shared/validate.ts';
@@ -89,6 +90,7 @@ export function registerEvalRoutes(app: FastifyInstance): void {
       () => resetProduct(store_id, product_id, stock, correlationId(req)),
       (attempt) => req.log.warn({ attempt, store_id, product_id }, 'eval setup deadlocked, retrying'),
     );
+    await resetProductGuards(store_id, product_id); // no stale sold-out flag or queue
 
     const created = Array.from({ length: users }, () => {
       const id = randomUUID();

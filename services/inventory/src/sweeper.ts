@@ -4,6 +4,7 @@
 
 import type { FastifyBaseLogger } from 'fastify';
 import { pool } from './db.ts';
+import { clearSoldOut } from './guard.ts';
 
 // 1. Pick the oldest overdue open hold and lock it. SKIP LOCKED: if another sweeper
 //    (a second replica) or eval setup holds that row, take the next one instead of waiting.
@@ -49,6 +50,7 @@ export function startSweeper(log: FastifyBaseLogger): { stop: () => void } {
         const result = await pool.query(SWEEP_ONE_SQL);
         if (result.rowCount === 0) break;
         expired++;
+        clearSoldOut(result.rows[0].store_id, result.rows[0].product_id); // stock came back
       }
     } catch (err) {
       // A deadlock with eval setup rolls back this one hold; the next tick tries again.

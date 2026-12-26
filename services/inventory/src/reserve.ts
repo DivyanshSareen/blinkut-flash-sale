@@ -6,6 +6,7 @@ import { pool } from './db.ts';
 import { config } from './config.ts';
 import { userFromRequest } from '../../shared/auth.ts';
 import { asObject, correlationId, isId, isIntInRange } from '../../shared/validate.ts';
+import { redisChecks, setSoldOut } from './guard.ts';
 
 // The statement from DESIGN.md, with explicit types on every parameter.
 // One statement takes the stock, records the reservation and writes the event:
@@ -33,7 +34,8 @@ SELECT r.id, s.available FROM r, s`;
 
 export function registerReserveRoutes(app: FastifyInstance): void {
   app.post('/api/cart/reserve', async (req, reply) => {
-    // 1. Token, then input. (Rate limit, sold-out flag, waiting room and write cap come on Saturday.)
+    // Checks in DESIGN.md's order, cheapest first. Only the last step touches Postgres.
+    // 1. Token, then input.
     const userId = userFromRequest(req, config.jwtSecret);
     if (!userId) return reply.code(401).send({ error: 'unauthorized' });
 
@@ -41,13 +43,24 @@ export function registerReserveRoutes(app: FastifyInstance): void {
     if (!body || !isId(body.store_id) || !isId(body.product_id) || !isIntInRange(body.qty, 1, 10)) {
       return reply.code(400).send({ error: 'invalid_input' });
     }
+    const { store_id: store, product_id: product, qty } = body;
 
+    // 2-4. Rate limit, sold-out flag, waiting room (Redis; skipped if Redis is down).
+    const verdict = await redisChecks(userId, store, product);
+    if (!verdict.ok) {
+      if (verdict.retryAfter) reply.header('retry-after', String(verdict.retryAfter));
+      return reply.code(verdict.status).send(verdict.body);
+    }
+
+    // 5. The one statement that decides.
     const reservationId = randomUUID();
-    const result = await pool.query(RESERVE_SQL, [
-      reservationId, userId, body.store_id, body.product_id, body.qty, correlationId(req),
-    ]);
-    if (result.rowCount === 0) return reply.code(409).send({ error: 'sold_out' });
-
+    const result = await pool.query(RESERVE_SQL, [reservationId, userId, store, product, qty, correlationId(req)]);
+    if (result.rowCount === 0) {
+      // Not enough stock. With qty 1 that means none at all: keep the flag fresh.
+      if (qty === 1) setSoldOut(store, product);
+      return reply.code(409).send({ error: 'sold_out' });
+    }
+    if (result.rows[0].available === 0) setSoldOut(store, product); // this took the last unit
     return reply.code(201).send({ reservation_id: reservationId });
   });
 }
