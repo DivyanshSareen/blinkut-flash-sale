@@ -56,6 +56,10 @@
 	handle /api/payments/* {
 		import checkout
 	}
+	# Restock suggestions, before the catalog's /api/stores/* rule. One worker, no replicas.
+	handle /api/stores/*/restock {
+		reverse_proxy restock:3000
+	}
 	handle /api/stores/* {
 		import catalog
 	}

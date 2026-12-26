@@ -150,6 +150,31 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Restock suggestions (bonus): sales velocity from orders.events, stock from
+  # inventory.events, served at GET /api/stores/:storeId/restock. Caddy does not wait for
+  # it, so a problem here never takes the rest of the site down.
+  restock:
+    build:
+      context: ./services
+      dockerfile: restock/Dockerfile
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/blinkut
+      KAFKA_BROKERS: redpanda:9092
+      RESTOCK_WINDOW_MIN: ${RESTOCK_WINDOW_MIN:-15}
+      RESTOCK_COVER_MIN: ${RESTOCK_COVER_MIN:-60}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   # One outbox relay per schema, from the same code. Each needs its service's tables,
   # so it waits for that service to be healthy (the service creates them at start).
   inventory-relay:
