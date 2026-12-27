@@ -293,7 +293,7 @@ services:
     volumes:
       - ./observability/prometheus:/etc/prometheus:ro
       - prometheus_data:/prometheus
-    restart: unless-stopped
+    restart: always # once, after a VM reboot, Docker left it stopped while the rest came back
 
   # Stores the logs Alloy sends.
   loki:
