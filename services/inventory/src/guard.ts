@@ -66,36 +66,58 @@ export type Verdict =
   | { ok: true }
   | { ok: false; status: 409 | 429; retryAfter?: number; body: Record<string, unknown> };
 
-// Runs checks 1-3 in order. Any Redis failure skips the rest: better to let a request
+type Refusal = Extract<Verdict, { ok: false }>;
+
+// Checks 1-3, one function each, so reserve-nearest can use them separately. Each answers
+// a refusal, or null to go on. Any Redis failure means null: better to let a request
 // through to the write cap than to refuse it because a helper is down.
-export async function redisChecks(userId: string, store: string, product: string): Promise<Verdict> {
-  if (!redis.isReady) return { ok: true };
+
+// 1. Rate limit.
+export async function rateLimit(userId: string): Promise<Refusal | null> {
+  if (!redis.isReady) return null;
   try {
     const allowed = await withTimeout(
       redis.eval(TOKEN_BUCKET, { keys: [`rl:${enc(userId)}`], arguments: [String(config.rateLimitPerSec)] }),
       REDIS_TIMEOUT_MS);
-    if (allowed !== 1) return { ok: false, status: 429, retryAfter: 1, body: { error: 'rate_limited' } };
+    return allowed === 1 ? null : { ok: false, status: 429, retryAfter: 1, body: { error: 'rate_limited' } };
+  } catch {
+    return null;
+  }
+}
 
-    // 2. Sold-out flag: set by the last unit's reserve, for 1 second. 409 without Postgres.
-    if (await withTimeout(redis.exists(soldOutKey(store, product)), REDIS_TIMEOUT_MS)) {
-      return { ok: false, status: 409, body: { error: 'sold_out' } };
-    }
+// 2. Sold-out flag: set by the last unit's reserve, for 1 second. 409 without Postgres.
+export async function soldOutFlag(store: string, product: string): Promise<Refusal | null> {
+  if (!redis.isReady) return null;
+  try {
+    const set = await withTimeout(redis.exists(soldOutKey(store, product)), REDIS_TIMEOUT_MS);
+    return set ? { ok: false, status: 409, body: { error: 'sold_out' } } : null;
+  } catch {
+    return null;
+  }
+}
 
+// 3. Waiting room.
+export async function waitingRoom(userId: string, store: string, product: string): Promise<Refusal | null> {
+  if (!redis.isReady) return null;
+  try {
     const [ticket, serving] = (await withTimeout(
       redis.eval(WAITING_ROOM, {
         keys: [roomKey(store, product), ticketsKey(store, product)],
         arguments: [userId, String(config.waitingRoomBurst), String(config.waitingRoomRate)],
       }),
       REDIS_TIMEOUT_MS)) as [number, number];
-    if (ticket > serving) {
-      const position = ticket - serving;
-      const retryAfter = Math.max(1, Math.ceil(position / config.waitingRoomRate));
-      return { ok: false, status: 429, retryAfter, body: { error: 'waiting_room', position, retry_after: retryAfter } };
-    }
-    return { ok: true };
+    if (ticket <= serving) return null;
+    const position = ticket - serving;
+    const retryAfter = Math.max(1, Math.ceil(position / config.waitingRoomRate));
+    return { ok: false, status: 429, retryAfter, body: { error: 'waiting_room', position, retry_after: retryAfter } };
   } catch {
-    return { ok: true };
+    return null;
   }
+}
+
+// Checks 1-3 in order, for /api/cart/reserve.
+export async function redisChecks(userId: string, store: string, product: string): Promise<Verdict> {
+  return (await rateLimit(userId)) ?? (await soldOutFlag(store, product)) ?? (await waitingRoom(userId, store, product)) ?? { ok: true };
 }
 
 // Best effort: if Redis is down the flag simply is not set (or not cleared, and its
