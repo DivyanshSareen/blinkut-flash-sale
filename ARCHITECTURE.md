@@ -51,6 +51,91 @@ Each service writes only to its own Postgres schema. Services talk to each other
 | **payment mock** | nothing | signed HTTP webhook | `payments.commands` |
 | **mcp** | nothing; reads Prometheus and Loki | – | – |
 
+## Data model
+
+Postgres, one schema per service. No foreign keys cross schemas: checkout knows a reservation only by its id, and asks inventory about it over HTTP.
+
+```mermaid
+erDiagram
+  PRODUCTS ||--|| STOCK : "store_id, product_id"
+  STOCK ||--o{ RESERVATIONS : holds
+  RESERVATIONS ||--o| ORDERS : "reservation_id (unique)"
+  ORDERS ||--o{ WEBHOOK_EVENTS : receives
+  ORDERS ||--o{ IDEMPOTENCY_KEYS : "claimed by"
+  PRODUCTS {
+    text store_id PK
+    text product_id PK
+    text name
+    int price "paise"
+  }
+  STOCK {
+    text store_id PK
+    text product_id PK
+    int available
+    int reserved
+    int sold
+    int seeded
+    bigint version "only rises"
+  }
+  RESERVATIONS {
+    uuid id PK
+    text user_id
+    int qty
+    text status "HELD PAYING CONFIRMED RELEASED EXPIRED"
+    uuid order_id
+    timestamptz expires_at
+  }
+  ORDERS {
+    uuid id PK
+    text user_id
+    uuid reservation_id UK
+    int qty
+    int amount "paise"
+    text status "PENDING_PAYMENT PAID CONFIRMED CANCELLED REFUNDED"
+    timestamptz released_at
+  }
+  IDEMPOTENCY_KEYS {
+    text user_id PK
+    text key PK
+    text request_hash
+    uuid order_id
+    timestamptz locked_until
+    int response_status
+    jsonb response_body
+  }
+  WEBHOOK_EVENTS {
+    text event_id PK
+    uuid order_id
+    text outcome
+  }
+```
+
+| Schema.table | Key | What it holds, and the rules Postgres enforces |
+|---|---|---|
+| `inventory.products` | (store_id, product_id) | Name and price (paise, ≥ 0) |
+| `inventory.stock` | (store_id, product_id) | `available`, `reserved`, `sold` (each ≥ 0), `seeded`, and `version`, which only rises. `CHECK (available + reserved + sold = seeded)`: Postgres refuses any write that would break the ledger. |
+| `inventory.reservations` | id | One hold: user, store, product, `qty > 0`, `status` (one of 5), the `order_id` once paying, `expires_at`. Partial index on open holds by expiry, for the sweeper. |
+| `inventory.store_locations` | store_id | `lat` (−90..90), `lng` (−180..180), for nearest-store reserve |
+| `inventory.outbox`, `checkout.outbox` | id (bigserial) | Events waiting for the relay: `event_id` (unique), topic, key, type, version, `correlation_id`, `data` (jsonb), `sent_at` |
+| `checkout.orders` | id | One order: `reservation_id` **unique** (one order per reservation, whatever the key), `amount` (paise), `status` (one of 5), `cancel_reason`, `released_at`. Partial indexes for the recovery loop. |
+| `checkout.idempotency_keys` | (user_id, key) | The request hash, the order id chosen at claim time, a lock, and the stored response |
+| `checkout.webhook_events` | event_id | Every webhook ever applied, so a repeat does nothing |
+| `workers.processed_events` | (consumer, event_id) | Events a consumer has handled (notifier, restock-orders) |
+| `workers.notifications` | id; `event_id` unique | What would be sent to the buyer |
+| `workers.sales_by_minute` | (store_id, product_id, minute) | Units sold per minute, for restock |
+| `workers.stock_levels` | (store_id, product_id) | Latest `available` and its `version`, for restock |
+
+**Redis** holds no truth, only copies and counters that can be lost:
+
+| Key | Owner | Holds |
+|---|---|---|
+| `catalog:store:<store>` | catalog | The set of product ids in a store |
+| `catalog:product:<store>:<product>` | catalog | name, price, available, and the versions they came from |
+| `rl:<user>` | inventory | Rate-limit token bucket (expires in 2 s) |
+| `soldout:<store>:<product>` | inventory | Sold-out flag (1 s) |
+| `wr:<store>:<product>`, `…:tickets` | inventory | Waiting room: tickets issued, "now serving" |
+| `stores:geo` | inventory | Geo index of store locations, rebuilt from Postgres at start |
+
 ## Reserve: where stock is decided
 
 `POST /api/cart/reserve` runs these checks, cheapest first. Only the last one touches Postgres.
