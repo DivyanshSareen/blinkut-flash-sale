@@ -137,8 +137,19 @@ Read by the **payment mock**, which logs the refund.
 ## Consumers and failures
 
 - **Idempotent.** Each consumer either uses the stock `version` (catalog, restock-stock) or records `event_id` in `processed_events` (notifier, restock-orders). Delivering an event twice changes nothing.
-- **Retries** (catalog, notifier and both restock groups). A failing event is tried 3 times, 200 ms and 400 ms apart. Then it's logged as an error (`event failed 3 times, skipped`) and the consumer moves on, so one bad event never blocks the partition.
-- **Offsets** are committed only after the handler finishes, so a crash means the event is read again, never lost.
+- **Retries** (catalog, notifier and both restock groups). A failing event is tried 3 times, 200 ms and 400 ms apart.
+- **Dead-letter queue.** After the 3rd failure, the event goes to `<topic>.dlq` (`inventory.events.dlq` or `orders.events.dlq`, kept forever) with the same key, and the consumer moves on, so one bad event never blocks the partition. A message that isn't valid JSON can never succeed, so it goes there at once. Each dead-letter message is JSON:
+
+  ```json
+  {"event": { "...": "the original envelope, unchanged (null if it wasn't JSON)" },
+   "raw": null, "topic": "orders.events", "partition": 1, "offset": "5123",
+   "group": "notifications", "error": "error: null value in column \"order_id\" ...",
+   "attempts": 3, "failed_at": "2026-12-27T09:42:15.727Z"}
+  ```
+
+  `raw` holds the message text when it wasn't JSON. The count per topic is the `blinkut:dlq_messages` metric, shown on the dashboard.
+- **Replay.** `docker compose run --rm --no-deps notifier node shared/dlq-replay.ts orders.events` sends every dead letter not yet replayed back to its topic, with its original key and `event_id`, and then stops. Its own consumer group commits after each send, so running it twice replays nothing new. Every group on the topic sees the event again; those that handled it before skip it (idempotency), and one that fails again sends it back to the queue.
+- **Offsets** are committed only after the handler finishes or the dead-letter write succeeds, so a crash means the event is read again, never lost.
 
 ## Payment webhook (inbound)
 

@@ -122,7 +122,7 @@ The guard steps that use Redis are skipped if Redis doesn't answer within 100 ms
 | **M6** load test | [load/](load/): script, raw results and report |
 | **M7** observability and AI ops | JSON logs with `correlation_id`, RED metrics, the dashboard, and the MCP server ([services/mcp/](services/mcp/)). Tests in [tests/observability.test.ts](tests/observability.test.ts), [tests/mcp.test.ts](tests/mcp.test.ts). Demo in [docs/ai-ops-demo.md](docs/ai-ops-demo.md). |
 | **G1** chaos | Tests stop a consumer or relay mid-flow and check that it catches up: the catalog (P5), notifier (O5), inventory relay (O4), inventory (C12, C13, M3) and Redis (L6) |
-| **G2** dead-letter queue | Not built. A consumer tries an event 3 times, then logs it and moves on. |
+| **G2** dead-letter queue | After 3 failed tries (or at once, if it isn't JSON) an event goes to `<topic>.dlq` with why it failed, and the consumer moves on. `shared/dlq-replay.ts` sends dead letters back, each once. [services/shared/consumer.ts](services/shared/consumer.ts), [services/shared/dlq-replay.ts](services/shared/dlq-replay.ts); tests in [tests/dlq.test.ts](tests/dlq.test.ts); details in [docs/events.md](docs/events.md#consumers-and-failures) |
 | **Bonus** | Restock suggestions from sales velocity: `GET /api/stores/:storeId/restock` ([services/restock/](services/restock/)) |
 
 ## Load test
@@ -170,7 +170,7 @@ curl localhost/health     # {"status":"ok"}
 - To run 2 inventory replicas: `docker compose up -d --scale inventory=2`. Caddy finds them through Docker's DNS.
 - Grafana: http://localhost/grafana/
 
-**Tests** (90, run against a running stack):
+**Tests** (94, run against a running stack):
 
 ```sh
 cd tests && npm ci
