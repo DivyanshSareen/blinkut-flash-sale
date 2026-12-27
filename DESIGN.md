@@ -45,17 +45,17 @@ flowchart TD
 
 Build one working slice at a time and deploy each one, because mandatory items count only if they work on the live link.
 
-- [ ] **Fri 7 to 9 PM:** public repo, Compose file, tables, Caddy, health checks, first deploy
-- [ ] **Fri 9 PM to 12 AM:** eval setup, tokens, reserve, expiry sweeper, concurrency test on the live link (M2)
-- [ ] **Sat 9 AM to 1 PM:** checkout, payment mock, signed webhook, confirm and release, order status (M3)
-- [ ] **Sat 2 to 5 PM:** outbox relay, catalog, notification worker, replay (M4)
-- [ ] **Sat 5 to 7 PM:** rate limits, sold-out check, waiting room (M5)
-- [ ] **Sat 8 to 10 PM:** restock suggestions (bonus, +30)
-- [ ] **Sun 9 to 11 AM:** logs, metrics, dashboard (M7)
-- [ ] **Sun 11 AM to 1 PM:** MCP server (M7)
-- [ ] **Sun 2 to 4 PM:** k6 runs and tuning (M6)
-- [ ] **Sun 4 to 5 PM:** dead-letter replay and chaos test (G1, G2)
-- [ ] **Sun 5 to 7 PM:** OpenAPI, event schemas, README (M1)
+- [x] **Fri 7 to 9 PM:** public repo, Compose file, tables, Caddy, health checks, first deploy
+- [x] **Fri 9 PM to 12 AM:** eval setup, tokens, reserve, expiry sweeper, concurrency test on the live link (M2)
+- [x] **Sat 9 AM to 1 PM:** checkout, payment mock, signed webhook, confirm and release, order status (M3)
+- [x] **Sat 2 to 5 PM:** outbox relay, catalog, notification worker, replay (M4)
+- [x] **Sat 5 to 7 PM:** rate limits, sold-out check, waiting room (M5)
+- [x] **Sat 8 to 10 PM:** restock suggestions (bonus, +30)
+- [x] **Sun 9 to 11 AM:** logs, metrics, dashboard (M7)
+- [x] **Sun 11 AM to 1 PM:** MCP server (M7)
+- [x] **Sun 2 to 4 PM:** k6 runs and tuning (M6)
+- [x] **Sun 4 to 5 PM:** dead-letter replay and chaos test (G1, G2)
+- [x] **Sun 5 to 7 PM:** OpenAPI, event schemas, README (M1)
 - [ ] **Sun 7 to 8 PM:** freeze, test every endpoint on the live link, submit
 
 **If you fall behind,** cut in this order: G1 and G2, queue position in the waiting room, then Loki (search container logs instead). Never cut the live concurrency test.
@@ -272,8 +272,8 @@ Serve it over HTTPS on the live link, with a read-only token in the README. For 
 The server is a Google Cloud VM running Debian 13 with Docker. Live at `https://34-126-211-8.sslip.io` (static IP 34.126.211.8), deployed 25 Dec.
 
 - [x] Make the IP static, or the URL can change when the VM restarts
-- [ ] Open only ports 80, 443 and SSH; keep Postgres, Redis and Redpanda private
-- [ ] Turn on `EVAL_MODE` and set the webhook secret to `whsec_aiopen_r2_test`
+- [x] Open only ports 80, 443 and SSH; keep Postgres, Redis and Redpanda private
+- [x] Turn on `EVAL_MODE` and set the webhook secret to `whsec_aiopen_r2_test`
 - [ ] Leave the VM running from submission until 31 Jan (FAQ)
 
 ## Open questions
