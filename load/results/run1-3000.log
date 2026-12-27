@@ -1,0 +1,14 @@
+time="2026-12-27T08:46:48Z" level=warning msg="Request Failed" error="Post \"https://34-126-211-8.sslip.io/api/cart/reserve\": unexpected EOF"
+time="2026-12-27T08:46:53Z" level=warning msg="Insufficient VUs, reached 3000 active VUs and cannot initialize more" executor=ramping-arrival-rate scenario=browse
+time="2026-12-27T08:47:02Z" level=warning msg="Insufficient VUs, reached 3000 active VUs and cannot initialize more" executor=ramping-arrival-rate scenario=buy
+time="2026-12-27T08:47:45Z" level=warning msg="Request Failed" error="Get \"https://34-126-211-8.sslip.io/api/stores/load-084630/products\": request timeout"
+time="2026-12-27T08:47:46Z" level=warning msg="Request Failed" error="Get \"https://34-126-211-8.sslip.io/api/stores/load-084630/products\": request timeout"
+time="2026-12-27T08:47:46Z" level=warning msg="Request Failed" error="Get \"https://34-126-211-8.sslip.io/api/stores/load-084630/products\": request timeout"
+store load-084630, 4 products x 1000 units, target 3000 req/s
+requests: 70725 in 93.3 s = 758 req/s overall
+p95: products 16366.7 ms, reserve 18664.7 ms, checkout 21158.5 ms, all 17112.4 ms
+errors (5xx, timeouts, other): 0.918% of requests
+reserve: 201=4000 409=19620 429=1956 other=2
+checkout: ok=3799 other=201
+oversell seen by k6: 0 (holds 4000 of 4000 units)
+time="2026-12-27T08:48:04Z" level=error msg="thresholds on metrics 'http_req_duration{name:checkout}, http_req_duration{name:products}, http_req_duration{name:reserve}' have been crossed"

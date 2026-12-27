@@ -1,0 +1,7 @@
+store small-091005, 1 products x 100 units, target 200 req/s
+requests: 5098 in 30.0 s = 170 req/s overall
+p95: products 2.6 ms, reserve 7.0 ms, checkout 23.6 ms, all 4.6 ms
+errors (5xx, timeouts, other): 0.000% of requests
+reserve: 201=100 409=899 429=0 other=0
+checkout: ok=100 other=0
+oversell seen by k6: 0 (holds 100 of 100 units)

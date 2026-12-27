@@ -1,0 +1,9 @@
+time="2026-12-27T08:51:59Z" level=warning msg="Insufficient VUs, reached 3000 active VUs and cannot initialize more" executor=ramping-arrival-rate scenario=browse
+store load-085119, 4 products x 1000 units, target 1000 req/s
+requests: 31909 in 55.9 s = 571 req/s overall
+p95: products 9084.7 ms, reserve 9706.1 ms, checkout 15546.4 ms, all 9415.3 ms
+errors (5xx, timeouts, other): 0.000% of requests
+reserve: 201=4000 409=1360 429=0 other=0
+checkout: ok=4000 other=0
+oversell seen by k6: 0 (holds 4000 of 4000 units)
+time="2026-12-27T08:52:16Z" level=error msg="thresholds on metrics 'http_req_duration{name:checkout}, http_req_duration{name:products}, http_req_duration{name:reserve}' have been crossed"

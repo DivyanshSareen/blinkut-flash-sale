@@ -1,0 +1,8 @@
+store load-090206, 4 products x 1000 units, target 700 req/s
+requests: 49844 in 75.0 s = 665 req/s overall
+p95: products 665.9 ms, reserve 1233.7 ms, checkout 13543.0 ms, all 4980.9 ms
+errors (5xx, timeouts, other): 0.052% of requests
+reserve: 201=4000 409=4471 429=0 other=0
+checkout: ok=3974 other=26
+oversell seen by k6: 0 (holds 4000 of 4000 units)
+time="2026-12-27T09:03:22Z" level=error msg="thresholds on metrics 'http_req_duration{name:checkout}, http_req_duration{name:products}, http_req_duration{name:reserve}' have been crossed"

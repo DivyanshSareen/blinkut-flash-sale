@@ -1,0 +1,7 @@
+store load-090832, 4 products x 1000 units, target 500 req/s
+requests: 37748 in 75.0 s = 503 req/s overall
+p95: products 8.2 ms, reserve 38.2 ms, checkout 159.9 ms, all 56.5 ms
+errors (5xx, timeouts, other): 0.000% of requests
+reserve: 201=4000 409=2749 429=0 other=0
+checkout: ok=4000 other=0
+oversell seen by k6: 0 (holds 4000 of 4000 units)
