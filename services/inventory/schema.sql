@@ -60,3 +60,11 @@ CREATE TABLE IF NOT EXISTS inventory.outbox (
 );
 
 CREATE INDEX IF NOT EXISTS outbox_unsent ON inventory.outbox (id) WHERE sent_at IS NULL;
+
+-- Where each store is, for "fulfil from the nearest store that has stock". The record of
+-- truth; Redis keeps a geo index of it (stores:geo), rebuilt from here at start.
+CREATE TABLE IF NOT EXISTS inventory.store_locations (
+  store_id text             PRIMARY KEY,
+  lat      double precision NOT NULL CHECK (lat BETWEEN -90 AND 90),
+  lng      double precision NOT NULL CHECK (lng BETWEEN -180 AND 180)
+);

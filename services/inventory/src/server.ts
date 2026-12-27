@@ -8,6 +8,7 @@ import { pool, applySchema } from './db.ts';
 import { registerEvalRoutes } from './eval.ts';
 import { registerReserveRoutes } from './reserve.ts';
 import { registerInternalRoutes } from './internal.ts';
+import { registerNearestRoutes, rebuildStoreIndex } from './nearest.ts';
 import { startSweeper } from './sweeper.ts';
 import { registerGauges } from './gauges.ts';
 
@@ -34,8 +35,10 @@ registerGauges();
 registerEvalRoutes(app);
 registerReserveRoutes(app);
 registerInternalRoutes(app);
+registerNearestRoutes(app);
 
 await applySchema();
+await rebuildStoreIndex(); // Redis's geo index of store locations, from Postgres
 const sweeper = startSweeper(app.log);
 await app.listen({ host: '0.0.0.0', port: config.port });
 
