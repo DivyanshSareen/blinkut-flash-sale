@@ -95,7 +95,7 @@ test('E3 the same payment request delivered twice pays once', { skip: NEEDS_DB }
 
   // Prove the mock really sent a second webhook, then that checkout ignored it.
   await waitFor('the mock sends the webhook a second time', async () => {
-    const logs = compose('logs', 'payment-mock');
+    const logs = compose('logs', '--since', '2m', 'payment-mock');
     return logs.split('\n').filter((l) => l.includes(order.id) && l.includes('webhook sent')).length >= 2;
   }, 10_000);
   const { rows } = await db!.query('SELECT count(*)::int AS n FROM checkout.webhook_events WHERE order_id = $1', [order.id]);

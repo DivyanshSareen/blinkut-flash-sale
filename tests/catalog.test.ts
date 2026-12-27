@@ -177,6 +177,6 @@ test('N3 the same order.confirmed delivered twice still gives one notification',
   await resend('checkout', ev.id);
   // Prove the worker received it a second time, then that it wrote nothing new.
   await waitFor('the worker sees the repeat', async () =>
-    compose('logs', 'notifier').split('\n').some((l) => l.includes(ev.event_id) && l.includes('duplicate')), 10_000);
+    compose('logs', '--since', '2m', 'notifier').split('\n').some((l) => l.includes(ev.event_id) && l.includes('duplicate')), 10_000);
   assert.equal((await notificationsFor(c.body.id)).length, 1);
 });
