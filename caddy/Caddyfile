@@ -7,6 +7,12 @@
 			refresh 1s
 		}
 		lb_policy round_robin
+		# Keep up to 512 idle connections to each replica (default 32). Under a burst, more
+		# requests are in flight than that, and without this Caddy opens and closes a new
+		# connection for most of them; load tests showed that churn eating the CPU.
+		transport http {
+			keepalive_idle_conns_per_host 512
+		}
 		# If no replica answers (all stopped, or one restarting), keep trying every 250 ms
 		# for up to 10 s before giving up; a restart takes about 4 s. Caddy only resends a
 		# POST when it could not connect at all, so the request never reached inventory
@@ -23,6 +29,12 @@
 			refresh 1s
 		}
 		lb_policy round_robin
+		# Keep up to 512 idle connections to each replica (default 32). Under a burst, more
+		# requests are in flight than that, and without this Caddy opens and closes a new
+		# connection for most of them; load tests showed that churn eating the CPU.
+		transport http {
+			keepalive_idle_conns_per_host 512
+		}
 	}
 }
 
@@ -33,6 +45,12 @@
 			refresh 1s
 		}
 		lb_policy round_robin
+		# Keep up to 512 idle connections to each replica (default 32). Under a burst, more
+		# requests are in flight than that, and without this Caddy opens and closes a new
+		# connection for most of them; load tests showed that churn eating the CPU.
+		transport http {
+			keepalive_idle_conns_per_host 512
+		}
 	}
 }
 
