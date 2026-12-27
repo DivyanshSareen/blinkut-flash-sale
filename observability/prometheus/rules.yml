@@ -13,3 +13,12 @@ groups:
                 max by (redpanda_group, redpanda_topic, redpanda_partition) (redpanda_kafka_consumer_group_committed_offset)
             ),
           "group", "$1", "redpanda_group", "(.*)"), "topic", "$1", "redpanda_topic", "(.*)")
+
+      # Messages in each dead-letter topic: events a consumer gave up on after 3 tries.
+      # The topic's latest offset is the number of messages ever written to it (none are
+      # deleted), so this only rises; replaying doesn't lower it.
+      - record: blinkut:dlq_messages
+        expr: |
+          label_replace(
+            sum by (redpanda_topic) (redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic=~".+\\.dlq"}),
+          "topic", "$1", "redpanda_topic", "(.*)")

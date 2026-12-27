@@ -411,6 +411,38 @@
       "options": {}
     },
     {
+      "id": 12,
+      "title": "Dead-lettered events (gave up after 3 tries; replay with shared/dlq-replay.ts)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (topic) (blinkut:dlq_messages)",
+          "legendFormat": "{{topic}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
       "id": 11,
       "title": "Warnings and errors",
       "type": "logs",
@@ -421,7 +453,7 @@
       "description": "",
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 36,
         "w": 24,
         "h": 10
       },
