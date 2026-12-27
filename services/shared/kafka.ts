@@ -14,6 +14,10 @@ export const TOPICS: KafkaJS.ITopicConfig[] = [
   { topic: 'inventory.events', numPartitions: 3, configEntries: [DURABLE, { name: 'retention.ms', value: '-1' }] },
   { topic: 'orders.events', numPartitions: 3, configEntries: [DURABLE] },
   { topic: 'payments.commands', numPartitions: 3, configEntries: [DURABLE] },
+  // Dead-letter topics: events a consumer gave up on, kept until someone replays them
+  // (see consumer.ts and dlq-replay.ts). Same key, so one product's failures stay together.
+  { topic: 'inventory.events.dlq', numPartitions: 3, configEntries: [DURABLE, { name: 'retention.ms', value: '-1' }] },
+  { topic: 'orders.events.dlq', numPartitions: 3, configEntries: [DURABLE, { name: 'retention.ms', value: '-1' }] },
 ];
 
 export function createKafka(brokers: string, clientId: string): KafkaJS.Kafka {
