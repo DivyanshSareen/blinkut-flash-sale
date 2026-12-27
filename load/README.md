@@ -123,9 +123,7 @@ All of that competes for the same 4 vCPUs.
 1. Move Postgres to its own machine, then add read replicas for the catalog's cold reads.
 2. Put Caddy, or a managed load balancer that handles TLS, on its own machine, and run more service replicas behind it (the Compose file already scales with `--scale`).
 3. Move the monitoring stack off the main VM.
-4. Fix two small full-table scans:
-   - checkout's background query for orders to release needs a partial index
-   - the ledger gauge re-scans the stock table on every Prometheus scrape
+4. Profile Postgres with `pg_stat_statements`. Its table statistics showed repeated full scans of `checkout.orders`, `inventory.outbox` and `inventory.stock` during the runs. Those scans were small (about 10,000 rows a second together), and we haven't traced which queries caused them.
 5. Shard hot products across stock rows only if one product's single row becomes the limit. At these rates it isn't.
 
 The correctness rules don't change with scale. Postgres stays the only thing that decides stock, and each reserve is one conditional update.
