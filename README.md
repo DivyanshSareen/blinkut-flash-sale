@@ -11,11 +11,12 @@ The core of a quick-commerce flash sale, rebuilt to survive the 8 PM spike witho
 | API | https://34-126-211-8.sslip.io |
 | Dashboard (public, read-only) | https://34-126-211-8.sslip.io/grafana/d/blinkut |
 | AI ops MCP server | `https://34-126-211-8.sslip.io/mcp`, read-only token below |
+| Architecture (as built) | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | API spec | [docs/openapi.yaml](docs/openapi.yaml) |
 | Event schemas | [docs/events.md](docs/events.md) |
 | Load test and results | [load/README.md](load/README.md) |
 | AI ops demo | [docs/ai-ops-demo.md](docs/ai-ops-demo.md) |
-| Full design | [DESIGN.md](DESIGN.md) |
+| Original design and build plan | [DESIGN.md](DESIGN.md) |
 
 It runs on one GCP VM (e2-standard-4, Debian 13) with Docker Compose. `EVAL_MODE` is on, and the webhook secret is `whsec_aiopen_r2_test`.
 
