@@ -38,6 +38,25 @@ curl -s -X POST $BASE/api/checkout -H "authorization: Bearer $TOKEN" -H "idempot
 curl -s $BASE/api/orders/<order id> -H "authorization: Bearer $TOKEN"   # CONFIRMED within a few seconds
 ```
 
+### Test logins
+
+There are no fixed accounts or passwords. A buyer's login is a signed JWT (HS256, valid 24 hours), and `POST /api/eval/setup` hands out as many as you ask for, for whichever product it seeds:
+
+```sh
+curl -s -X POST https://34-126-211-8.sslip.io/api/eval/setup -H 'content-type: application/json' \
+  -d '{"store_id":"demo","product_id":"flash-deal","stock":10,"users":3}'
+# {"users":[{"id":"…","token":"eyJ…"}, …]}  ->  send as  Authorization: Bearer <token>
+```
+
+| Who | How |
+|---|---|
+| Buyer | A token from eval setup, as above. Tokens work for any store and product. |
+| Dashboard viewer | No login: https://34-126-211-8.sslip.io/grafana/d/blinkut is public and read-only |
+| AI ops (MCP) | The read-only token under [AI ops](#ai-ops) |
+| Payment provider | Signs webhooks with `whsec_aiopen_r2_test` (see [docs/openapi.yaml](docs/openapi.yaml)) |
+
+Grafana's admin password and the service token between checkout and inventory are not shared.
+
 ## Architecture
 
 ```mermaid
@@ -120,20 +139,23 @@ The guard steps that use Redis are skipped if Redis doesn't answer within 100 ms
 
 So Redis answers "which stores are worth trying" and Postgres answers "did you get it", the same split as the rest of the system. The result is an ordinary reservation, so checkout and the saga are unchanged. A store is placed with `POST /api/eval/store-location {store_id, lat, lng}` (eval mode only, like eval setup).
 
-## Requirements map
+## Feature status
 
-| Item | Where |
-|---|---|
-| **M1** contracts and auth | [docs/openapi.yaml](docs/openapi.yaml), [docs/events.md](docs/events.md). Users have HS256 JWTs. Services use a service token on `/internal`, which Caddy blocks from outside. The webhook is HMAC-signed. |
-| **M2** zero oversell | [services/inventory/src/reserve.ts](services/inventory/src/reserve.ts); race tests in [tests/race.test.ts](tests/race.test.ts) |
-| **M3** saga | [services/checkout/src/](services/checkout/src/); tests in [tests/checkout.contract.test.ts](tests/checkout.contract.test.ts), [tests/checkout.race.test.ts](tests/checkout.race.test.ts) |
-| **M4** outbox and consumers | [services/relay/](services/relay/), [services/shared/consumer.ts](services/shared/consumer.ts), catalog replay; tests in [tests/relay.test.ts](tests/relay.test.ts), [tests/catalog.test.ts](tests/catalog.test.ts) |
-| **M5** spike protection | [services/inventory/src/guard.ts](services/inventory/src/guard.ts); tests in [tests/limits.test.ts](tests/limits.test.ts) |
-| **M6** load test | [load/](load/): script, raw results and report |
-| **M7** observability and AI ops | JSON logs with `correlation_id`, RED metrics, the dashboard, and the MCP server ([services/mcp/](services/mcp/)). Tests in [tests/observability.test.ts](tests/observability.test.ts), [tests/mcp.test.ts](tests/mcp.test.ts). Demo in [docs/ai-ops-demo.md](docs/ai-ops-demo.md). |
-| **G1** chaos | Tests stop a consumer or relay mid-flow and check that it catches up: the catalog (P5), notifier (O5), inventory relay (O4), inventory (C12, C13, M3) and Redis (L6) |
-| **G2** dead-letter queue | After 3 failed tries (or at once, if it isn't JSON) an event goes to `<topic>.dlq` with why it failed, and the consumer moves on. `shared/dlq-replay.ts` sends dead letters back, each once. [services/shared/consumer.ts](services/shared/consumer.ts), [services/shared/dlq-replay.ts](services/shared/dlq-replay.ts); tests in [tests/dlq.test.ts](tests/dlq.test.ts); details in [docs/events.md](docs/events.md#consumers-and-failures) |
-| **Bonus** | **Nearest store with stock:** `POST /api/cart/reserve-nearest` ([services/inventory/src/nearest.ts](services/inventory/src/nearest.ts)); tests in [tests/nearest.test.ts](tests/nearest.test.ts). **Restock suggestions** from sales velocity: `GET /api/stores/:storeId/restock` ([services/restock/](services/restock/)); tests in [tests/restock.test.ts](tests/restock.test.ts). |
+Everything below is live and covered by tests that pass on the deployment (100 of 100).
+
+| Item | Status | Where |
+|---|---|---|
+| **M1** contracts and auth | ✅ Done | [docs/openapi.yaml](docs/openapi.yaml), [docs/events.md](docs/events.md). Users have HS256 JWTs. Services use a service token on `/internal`, which Caddy blocks from outside. The webhook is HMAC-signed. |
+| **M2** zero oversell | ✅ Done | [services/inventory/src/reserve.ts](services/inventory/src/reserve.ts); race tests in [tests/race.test.ts](tests/race.test.ts) |
+| **M3** saga | ✅ Done | [services/checkout/src/](services/checkout/src/); tests in [tests/checkout.contract.test.ts](tests/checkout.contract.test.ts), [tests/checkout.race.test.ts](tests/checkout.race.test.ts) |
+| **M4** outbox and consumers | ✅ Done | [services/relay/](services/relay/), [services/shared/consumer.ts](services/shared/consumer.ts), catalog replay; tests in [tests/relay.test.ts](tests/relay.test.ts), [tests/catalog.test.ts](tests/catalog.test.ts) |
+| **M5** spike protection | ✅ Done | [services/inventory/src/guard.ts](services/inventory/src/guard.ts); tests in [tests/limits.test.ts](tests/limits.test.ts) |
+| **M6** load test | ✅ Done | [load/](load/): script, raw results and report |
+| **M7** observability and AI ops | ✅ Done | JSON logs with `correlation_id`, RED metrics, the dashboard, and the MCP server ([services/mcp/](services/mcp/)). Tests in [tests/observability.test.ts](tests/observability.test.ts), [tests/mcp.test.ts](tests/mcp.test.ts). Demo in [docs/ai-ops-demo.md](docs/ai-ops-demo.md). |
+| **G1** chaos | ✅ Done | Tests stop a consumer or relay mid-flow and check that it catches up: the catalog (P5), notifier (O5), inventory relay (O4), inventory (C12, C13, M3) and Redis (L6) |
+| **G2** dead-letter queue | ✅ Done | After 3 failed tries (or at once, if it isn't JSON) an event goes to `<topic>.dlq` with why it failed, and the consumer moves on. `shared/dlq-replay.ts` sends dead letters back, each once. [services/shared/consumer.ts](services/shared/consumer.ts), [services/shared/dlq-replay.ts](services/shared/dlq-replay.ts); tests in [tests/dlq.test.ts](tests/dlq.test.ts); details in [docs/events.md](docs/events.md#consumers-and-failures) |
+| **Bonus** nearest store, restock | ✅ Done | **Nearest store with stock:** `POST /api/cart/reserve-nearest` ([services/inventory/src/nearest.ts](services/inventory/src/nearest.ts)); tests in [tests/nearest.test.ts](tests/nearest.test.ts). **Restock suggestions** from sales velocity: `GET /api/stores/:storeId/restock` ([services/restock/](services/restock/)); tests in [tests/restock.test.ts](tests/restock.test.ts). |
+| **Bonus** Kubernetes or Helm | ❌ Not built | One VM with Docker Compose. [ARCHITECTURE.md](ARCHITECTURE.md#scale) covers how it would scale out. |
 
 ## Load test
 
@@ -211,3 +233,41 @@ There was also an earlier design trap, a sweeper that expired many holds in one 
 3. Monitoring moved off the box
 
 Correctness doesn't change with scale, because Postgres still decides each sale in one statement. Details in [load/README.md](load/README.md#what-breaks-first-and-what-wed-do-at-10).
+
+## AI usage log
+
+This project was built with **Claude Code** (Anthropic's coding agent, in VS Code) as a pair programmer. The design, the decisions and the review were mine; most of the code, tests and docs were written by the agent under those rules.
+
+**How we worked** (rules in [CLAUDE.md](CLAUDE.md)):
+- [DESIGN.md](DESIGN.md) was the source of truth. The agent had to ask before departing from it.
+- One slice at a time, in the build plan's order. After each slice: what each file does, what could race or fail, and what a judge might ask.
+- Tests first, shown failing, then the code until they passed. **No test was changed to make it pass without my approval**, and each such change had to be justified on its merits.
+- No number reported that wasn't measured. Heavy test and load runs happened on the GCP VMs, not on my laptop.
+- Plain code, and no library added without a reason. Commits were made only when I asked, as small Conventional Commits.
+
+**What the agent did:**
+- Wrote the services, SQL, tests, k6 script and docs, slice by slice.
+- Ran the test suite and load tests on the VM and reported the real output.
+- Debugged the failures those runs found:
+  - a Postgres deadlock when eval setup ran while reserves were in flight (now retried)
+  - an `increase()` gap in the MCP error counts
+  - Caddy's connection churn under load
+  - a test reading too much log output
+  - a consumer that crashed on a non-JSON message (now sent to the dead-letter queue)
+- A sub-agent reviewed the tests for missing edge cases.
+
+**What I decided:**
+- The stack and the broker client (Confluent's).
+- Which test changes were acceptable.
+- Checking the payment amount in the webhook.
+- Redis reads for nearest-store, and publishing the read-only MCP token.
+- Testing load on the deployed VM rather than a bigger one.
+- What to build in the time left.
+
+**Where the agent was wrong, and was corrected:**
+- It guessed the VM region from its IP, and got it wrong.
+- It claimed a missing index that already existed (the load report was corrected).
+- It mislabelled a test (L5 for L6).
+- Its first MCP count used `increase()`, which missed errors at the edge of the window. Each was caught by checking against the code or a measurement before it shipped.
+
+**AI in the product:** the MCP server lets any AI client (Claude Code in the demo) investigate incidents from our logs and metrics. See [docs/ai-ops-demo.md](docs/ai-ops-demo.md).
