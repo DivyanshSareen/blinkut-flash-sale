@@ -141,7 +141,7 @@ So Redis answers "which stores are worth trying" and Postgres answers "did you g
 
 ## Feature status
 
-Everything below is live and covered by tests that pass on the deployment (100 of 100).
+Everything below is live and covered by tests that pass on the deployment (101 of 101).
 
 | Item | Status | Where |
 |---|---|---|
@@ -202,7 +202,7 @@ curl localhost/health     # {"status":"ok"}
 - To run 2 inventory replicas: `docker compose up -d --scale inventory=2`. Caddy finds them through Docker's DNS.
 - Grafana: http://localhost/grafana/
 
-**Tests** (100, run against a running stack):
+**Tests** (101, run against a running stack):
 
 ```sh
 cd tests && npm ci
