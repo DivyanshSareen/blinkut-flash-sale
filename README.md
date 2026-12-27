@@ -152,7 +152,7 @@ Connect any MCP client with this token. It's read-only and sees only what the pu
 
 ```sh
 claude mcp add --transport http blinkut-ops https://34-126-211-8.sslip.io/mcp \
-  --header "Authorization: Bearer MCP_TOKEN_PLACEHOLDER"
+  --header "Authorization: Bearer mcp_ro_b59bcba42d5abdbd6339bd70ce7cb1f2"
 ```
 
 Then ask, for example, "why did checkout errors spike at 23:55 IST on 26 Dec?". The recorded answer, checked against what really happened, is in [docs/ai-ops-demo.md](docs/ai-ops-demo.md).
