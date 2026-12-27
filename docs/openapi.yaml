@@ -137,6 +137,65 @@ paths:
                 busy: { value: { error: busy } }
         '503': { $ref: '#/components/responses/Unavailable' }
 
+  /api/cart/reserve-nearest:
+    post:
+      operationId: reserveNearest
+      tags: [Inventory]
+      summary: Hold units at the nearest store that has stock (bonus)
+      description: |
+        Finds stores within 10 km of `lat`/`lng`, nearest first (at most 10). Redis's geo
+        index answers; if Redis is down, slow or has no stores there, Postgres answers
+        instead. Then it tries each store in order with the same one-statement reserve as
+        `/api/cart/reserve`, so Postgres decides every unit. A store that is sold out is
+        passed over for the next one.
+
+        Guard: the rate limit applies once per request. Stores whose sold-out flag is set
+        are skipped without touching Postgres. The waiting room applies at the store about
+        to be tried: if the buyer must wait there, they get the 429, rather than jumping
+        to a farther store. One write slot covers the whole request.
+
+        The reservation is an ordinary one, so checkout works on it unchanged.
+      security: [{ userToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id, qty, lat, lng]
+              properties:
+                product_id: { $ref: '#/components/schemas/Id' }
+                qty: { type: integer, minimum: 1, maximum: 10 }
+                lat: { type: number, minimum: -90, maximum: 90 }
+                lng: { type: number, minimum: -180, maximum: 180 }
+            example: { product_id: flash-deal, qty: 1, lat: 28.6139, lng: 77.209 }
+      responses:
+        '201':
+          description: Held at the nearest store with stock.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reservation_id, store_id, distance_km]
+                properties:
+                  reservation_id: { type: string, format: uuid }
+                  store_id: { type: string }
+                  distance_km: { type: number }
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: '`sold_out_nearby`: no store within 10 km has enough stock.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: '`rate_limited`, `waiting_room` or `busy`, as for `/api/cart/reserve`.'
+          headers:
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /api/checkout:
     post:
       operationId: checkout
@@ -380,6 +439,33 @@ paths:
         '400': { $ref: '#/components/responses/InvalidInput' }
         '404':
           description: Eval mode is off.
+
+  /api/eval/store-location:
+    post:
+      operationId: evalStoreLocation
+      tags: [Eval]
+      summary: Place a store on the map (for reserve-nearest)
+      description: |
+        Only when `EVAL_MODE` is `true`; otherwise 404. Saves the location in Postgres
+        (`inventory.store_locations`, the record) and adds it to Redis's geo index (a copy,
+        rebuilt from Postgres when inventory starts). Calling it again moves the store.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [store_id, lat, lng]
+              properties:
+                store_id: { $ref: '#/components/schemas/Id' }
+                lat: { type: number, minimum: -90, maximum: 90 }
+                lng: { type: number, minimum: -180, maximum: 180 }
+            example: { store_id: store-1, lat: 28.6139, lng: 77.209 }
+      responses:
+        '200': { description: 'Saved: `{store_id, lat, lng}`.' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '404': { description: Eval mode is off. }
 
   /health:
     get:

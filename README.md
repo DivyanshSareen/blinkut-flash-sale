@@ -61,7 +61,7 @@ flowchart TD
 
 | Service | Owns | Reads |
 |---|---|---|
-| **inventory** | stock, reservations with a 5-minute TTL, the expiry sweeper, the spike guard | Postgres (decides), Redis (guard only) |
+| **inventory** | stock, reservations with a 5-minute TTL, the expiry sweeper, the spike guard, store locations and nearest-store reserve | Postgres (decides), Redis (guard only) |
 | **checkout** | orders, the saga, idempotency keys, the payment webhook, a recovery loop | Postgres; calls inventory's `/internal` routes |
 | **catalog** | the product list (CQRS read model) | Redis, built from `inventory.events` |
 | **notifier** | notifications | `orders.events` |
@@ -110,6 +110,15 @@ Each answers 429 with `Retry-After`, or 409 for sold out.
 
 The guard steps that use Redis are skipped if Redis doesn't answer within 100 ms, so a Redis outage slows nothing down. The catalog never calls inventory, so it stays up when inventory is slow. If a service is down, the gateway waits up to 10 s for inventory, then answers 503 with `Retry-After`.
 
+## Nearest store with stock (bonus)
+
+`POST /api/cart/reserve-nearest {product_id, qty, lat, lng}` holds stock at the nearest store that has it, and answers `{reservation_id, store_id, distance_km}`.
+
+1. **Redis finds the stores worth trying.** `GEOSEARCH` returns up to 10 stores within 10 km, nearest first. Store locations live in Postgres (`inventory.store_locations`); Redis keeps a geo index, rebuilt from Postgres when inventory starts. If Redis is down, slow or returns nothing, the same query runs in Postgres (haversine in SQL).
+2. **Postgres decides who gets the unit.** Each store is tried with the same one-statement reserve as `/api/cart/reserve`. If two buyers chase the last unit of the nearest store, the loser's statement updates no row, and it moves on to the next store.
+
+So Redis answers "which stores are worth trying" and Postgres answers "did you get it", the same split as the rest of the system. The result is an ordinary reservation, so checkout and the saga are unchanged. A store is placed with `POST /api/eval/store-location {store_id, lat, lng}` (eval mode only, like eval setup).
+
 ## Requirements map
 
 | Item | Where |
@@ -123,7 +132,7 @@ The guard steps that use Redis are skipped if Redis doesn't answer within 100 ms
 | **M7** observability and AI ops | JSON logs with `correlation_id`, RED metrics, the dashboard, and the MCP server ([services/mcp/](services/mcp/)). Tests in [tests/observability.test.ts](tests/observability.test.ts), [tests/mcp.test.ts](tests/mcp.test.ts). Demo in [docs/ai-ops-demo.md](docs/ai-ops-demo.md). |
 | **G1** chaos | Tests stop a consumer or relay mid-flow and check that it catches up: the catalog (P5), notifier (O5), inventory relay (O4), inventory (C12, C13, M3) and Redis (L6) |
 | **G2** dead-letter queue | After 3 failed tries (or at once, if it isn't JSON) an event goes to `<topic>.dlq` with why it failed, and the consumer moves on. `shared/dlq-replay.ts` sends dead letters back, each once. [services/shared/consumer.ts](services/shared/consumer.ts), [services/shared/dlq-replay.ts](services/shared/dlq-replay.ts); tests in [tests/dlq.test.ts](tests/dlq.test.ts); details in [docs/events.md](docs/events.md#consumers-and-failures) |
-| **Bonus** | Restock suggestions from sales velocity: `GET /api/stores/:storeId/restock` ([services/restock/](services/restock/)) |
+| **Bonus** | **Nearest store with stock:** `POST /api/cart/reserve-nearest` ([services/inventory/src/nearest.ts](services/inventory/src/nearest.ts)); tests in [tests/nearest.test.ts](tests/nearest.test.ts). **Restock suggestions** from sales velocity: `GET /api/stores/:storeId/restock` ([services/restock/](services/restock/)); tests in [tests/restock.test.ts](tests/restock.test.ts). |
 
 ## Load test
 
@@ -170,7 +179,7 @@ curl localhost/health     # {"status":"ok"}
 - To run 2 inventory replicas: `docker compose up -d --scale inventory=2`. Caddy finds them through Docker's DNS.
 - Grafana: http://localhost/grafana/
 
-**Tests** (94, run against a running stack):
+**Tests** (100, run against a running stack):
 
 ```sh
 cd tests && npm ci
