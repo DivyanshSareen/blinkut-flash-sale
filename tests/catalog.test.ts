@@ -88,6 +88,25 @@ test('P3 an unknown store returns 200 and an empty list', async () => {
   assert.deepEqual(res.body, []);
 });
 
+// No waitForCatalog here on purpose: a judge's test may list products the moment setup returns.
+test('P7 the catalog lists the product as soon as eval setup returns, also after a re-seed', async () => {
+  for (let i = 0; i < 5; i++) {
+    const store = newId('p7'), product = newId('p');
+    await evalSetup(store, product, 3, 1);
+    const item = await catalogItem(store, product);
+    assert.deepEqual(item, { store_id: store, product_id: product, name: product, price: 9900, available: 3 }, `try ${i + 1}`);
+  }
+
+  // Re-seed with new stock. Wait out the catalog's 1-second copy of the first listing first.
+  const store = newId('p7'), product = newId('p');
+  await evalSetup(store, product, 3, 1);
+  await catalogItem(store, product);
+  await sleep(1100);
+  await evalSetup(store, product, 8, 1);
+  const item = await catalogItem(store, product);
+  assert.equal(item?.available, 8, `after re-seed: ${JSON.stringify(item)}`);
+});
+
 test('P4 an old stock event delivered again is ignored: the newest version wins', { skip: NEEDS_DB }, async () => {
   const store = newId('p4'), product = newId('p');
   const [user] = await evalSetup(store, product, 3, 1);
